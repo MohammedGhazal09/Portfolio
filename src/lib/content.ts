@@ -1,4 +1,7 @@
-import { Github, Linkedin, Mail, MapPin, Phone } from "lucide-react";
+import { FileText, Github, Linkedin, Mail, MapPin, Phone } from "lucide-react";
+import CV from "../assets/Mohammed_Ghazal_Full_Stack_Engineer_Resume.pdf?url";
+
+export { CV };
 
 export type Project = {
   index: string;
@@ -39,9 +42,9 @@ export const PROJECTS: Project[] = [
   {
     index: "02",
     title: "PLASHOE",
-    tagline: "Full-stack MERN commerce.",
+    tagline: "Full-stack commerce.",
     description:
-      "A full-stack MERN e-commerce platform with product catalog and filtering, persistent cart, coupons/discounts and a complete checkout flow. Includes an order-tracking timeline, user accounts with addresses and order history, and MapTiler integration on the contact page.",
+      "A full-stack e-commerce platform with product catalog and filtering, persistent cart, coupons/discounts and a complete checkout flow. Includes an order-tracking timeline, user accounts with addresses and order history, and MapTiler integration on the contact page.",
     stack: ["React", "Node.js", "Express", "MongoDB", "MapTiler", "JWT", "Tailwind"],
     image: "/projects/plashoe.webp?v=20260619",
     demo: "https://plashoe-frontend-flax.vercel.app",
@@ -57,7 +60,7 @@ export const PROJECTS: Project[] = [
     description:
       "An online multiplayer trivia game with AI-generated questions, live rooms, synchronized timers and realtime scoring. Currently in active private testing — a public demo is on the way.",
     stack: ["React", "Node.js", "Socket.io", "OpenAI", "MongoDB"],
-    image: "/projects/clutch.svg",
+    image: "/projects/clutch.webp",
     demo: null,
     demoFallbackLabel: "Demo soon",
     github: "https://github.com/Mohammed-dev01/Clutch/tree/merge",
@@ -73,7 +76,7 @@ export const PROJECTS: Project[] = [
     description:
       "An open-source CLI and visible-browser assistant for LinkedIn job workflows. It supports search reports, fill-only assist sessions, prepare-only apply audits, dry-run validation, local report review, updater flows and public quality/security checks while keeping submissions user-controlled.",
     stack: ["Python", "Playwright", "Scrapling", "PyYAML", "Node.js", "GitHub Actions", "Ruff"],
-    image: "/projects/linkedin-apply-assistant.svg",
+    image: "/projects/linkedin-apply-assistant.webp",
     demo: null,
     github: "https://github.com/MohammedGhazal09/linkedin-apply-assistant",
     packageUrl: "https://www.npmjs.com/package/linkedin-apply-assistant",
@@ -99,14 +102,24 @@ export type Role = {
 export const ROLES: Role[] = [
   {
     index: "01",
+    company: "Freelance",
+    title: "Full-Stack & Forward Deployed Engineer",
+    period: "07/2026 — Present",
+    highlights: [
+      "Partnered directly with clients as a forward deployed engineer to scope technical requirements, architect customized solutions, and execute production rollouts.",
+      "Implemented automated CI/CD pipelines, containerized environments (Docker), and cloud infrastructure (DevOps) to accelerate releases and ensure reliability.",
+      "Conducted rigorous code reviews and architectural audits across client codebases, establishing standards for code quality, security, and maintainability.",
+    ],
+  },
+  {
+    index: "02",
     company: "Alsaqefah",
     title: "Full-Stack Engineer",
-    period: "01/2026 — Present",
+    period: "01/2026 — 06/2026",
     highlights: [
-      "Engineered full-stack features for enterprise-level applications serving thousands of users within a structured team environment.",
-      "Partnered with senior engineers and QA to deliver high-quality solutions on time and within scope.",
-      "Maintained high code quality standards through peer reviews, documentation, and adherence to team coding conventions.",
-      "Drove continuous improvement initiatives by identifying bottlenecks, proposing technical solutions, and actively contributing to the team's long-term engineering goals.",
+      "Delivered full-stack application features across user interfaces, API integration, and backend workflows for enterprise-level applications serving thousands of users.",
+      "Worked with senior engineers and QA to review requirements, validate implementation quality, and ship scoped work on time.",
+      "Supported maintainable code through peer reviews, documentation, team conventions, and focused technical improvements.",
     ],
   },
 ];
@@ -126,6 +139,7 @@ export const CHANNELS: Channel[] = [
     href: "mailto:mohammedghazal01@outlook.com",
   },
   { icon: Phone, label: "Phone", value: "+966 58 102 6649", href: "tel:+966581026649" },
+  { icon: FileText, label: "CV", value: "Full-Stack Engineer (PDF)", href: CV },
   { icon: MapPin, label: "Location", value: "Madinah · GMT+3" },
   {
     icon: Github,

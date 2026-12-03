@@ -6,7 +6,7 @@ import { ShaderBackground } from "./ShaderBackground";
 
 const ROLES = [
   "Full-Stack Engineer",
-  "MERN Specialist",
+  "Forward Deployed Engineer",
   "UI/UX Craftsman",
   "Problem Solver",
   "Accessibility Advocate",
@@ -58,7 +58,7 @@ export const Hero = () => {
           { y: 30, opacity: 0, stagger: 0.08, duration: 0.9 },
           "-=0.5",
         )
-        .from(ctaRef.current?.children ?? [], { y: 20, opacity: 0, stagger: 0.1, duration: 0.7 }, "-=0.6")
+        .fromTo(ctaRef.current?.children ?? [], { y: 20, opacity: 0 }, { y: 0, opacity: 1, stagger: 0.1, duration: 0.7 }, "-=0.6")
         .from(
           [meta1Ref.current, meta2Ref.current],
           { y: 20, opacity: 0, stagger: 0.1, duration: 0.7 },
@@ -185,9 +185,9 @@ export const Hero = () => {
               ref={taglineRef}
               className="mt-10 max-w-2xl text-lg md:text-xl leading-relaxed text-muted-foreground"
             >
-              Building scalable, high-performance web applications. Skilled in modern
-              UI/UX design, API integration, responsive design, and web accessibility —
-              committed to writing clean, maintainable code.
+              Full-Stack Engineer building responsive web applications, API-driven workflows,
+              and cloud-backed platforms. Forward deployed engineering, client integration,
+              DevOps automation, and code review, with clean, maintainable architecture.
             </p>
 
             <div ref={ctaRef} className="mt-12 flex flex-wrap items-center gap-4">
@@ -239,7 +239,7 @@ export const Hero = () => {
                 Stack
               </div>
               <div className="flex flex-wrap gap-1.5 text-[11px] font-medium font-mono uppercase tracking-wider">
-                {["React", "TypeScript", "Node", "Express", "MongoDB", "Tailwind"].map((t) => (
+                {["React", "Next.js", "TypeScript", "Node", "Laravel", "Docker"].map((t) => (
                   <span key={t} className="px-2.5 py-1 rounded-full bg-foreground/5 border border-foreground/10">
                     {t}
                   </span>

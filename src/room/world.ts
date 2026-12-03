@@ -1,4 +1,4 @@
-import { Color, Vector3 } from "three";
+import { Color, Vector3, Vector4 } from "three";
 
 /** three.js space: +x right, +y up, -z towards the meadow. Units are metres. */
 
@@ -48,6 +48,8 @@ export const BOXES: readonly Box[] = [
   [-5.75, -4.25, -13.1, -11.65],
   [-8.1, -7.1, -9.4, -8.4],
   [6.2, 8.5, -9.8, -7.8],
+  // telescope
+  [-2.55, -1.85, -7.65, -6.95],
   [-14.6, -6.7, -3.85, -3.35],
   [6.7, 14.6, -3.85, -3.35],
   [-9.6, -8.4, -30.6, -29.4],
@@ -97,6 +99,35 @@ export const terrain = (x: number, z: number) => {
   const bump = 0.07 * Math.sin(x * 0.55) * Math.sin(z * 0.48) * smooth(12, 22, d);
   return GROUND + k * hills + far + bump;
 };
+/** Wind, shared by everything that moves in it: gusts roll over the meadow and reach grass, flowers and trees in turn. */
+export const WIND_GLSL = /* glsl */ `
+uniform float uTime, uShake, uDraft;
+float h21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+float n21(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
+const vec2 WIND = vec2(0.8645, 0.5026);
+float gustAt(vec2 p){ return smoothstep(0.25, 0.95, n21(p*0.06 - WIND*uTime*0.85)); }
+// the jacaranda: the trunk leans, limbs ride on it. Depends on position only, so bark and blossom stay together
+vec3 treeSway(vec3 p){
+  vec3 o = p - vec3(-9.0, -0.5, -30.0);
+  float h = clamp(o.y/10.5, 0.0, 1.0), r = length(o.xz), g = gustAt(p.xz);
+  float lean = (0.06 + 0.42*gustAt(vec2(-9.0,-30.0)) + 0.05*sin(uTime*1.1) + 0.02*sin(uTime*2.7)) * h*h;
+  float ph = dot(o, vec3(0.55, 0.35, 0.75)), limb = smoothstep(0.6, 5.5, r) * smoothstep(0.1, 0.4, h);
+  vec3 d = vec3(WIND.x, -0.25*h, WIND.y) * lean;
+  d += limb * (0.30 + 0.95*g) * vec3(0.12*sin(uTime*1.35+ph), 0.17*sin(uTime*1.05+ph*1.3+1.0), 0.12*cos(uTime*1.2+ph*0.9));
+  return d + uShake * h * (0.10*vec3(sin(uTime*19.0), 0.0, cos(uTime*17.0)) + limb*0.16*vec3(sin(uTime*23.0+ph*2.0), sin(uTime*21.0+ph*3.0), cos(uTime*22.0+ph*2.0)));
+}
+// leaves in pots: barely stirred indoors, unless the door lets the wind in
+vec3 leafSway(vec3 p){
+  float a = mix(0.10 + 0.8*uDraft, 1.0, smoothstep(-3.3, -3.8, p.z)), ph = dot(p, vec3(9.0, 7.0, 8.0));
+  return a * (0.35 + gustAt(p.xz)) * vec3(0.013*sin(uTime*2.1+ph), 0.007*sin(uTime*2.7+ph*1.3), 0.013*cos(uTime*1.8+ph*0.8));
+}
+vec3 curtainSway(vec3 p){
+  float h = clamp((3.2 - p.y)/3.2, 0.0, 1.0), s = sign(p.x), g = 0.5 + 0.5*sin(uTime*0.9 + s) ;
+  float w = sin(uTime*1.7 + p.x*9.0 + h*2.5) + 0.5*sin(uTime*2.9 + p.x*21.0 - h*4.0);
+  return pow(h, 1.4) * (0.02 + uDraft) * vec3(-s*(0.05*g + 0.012*w), 0.015*g*h, 0.10 + 0.10*g + 0.032*w);
+}
+`;
 export const TERRAIN_GLSL = /* glsl */ `
 float terrainH(vec2 p){
   float d = length(p + vec2(0.0, 14.0));
@@ -108,9 +139,13 @@ float terrainH(vec2 p){
 }
 // 0 where nothing grows: house, terrace, steps, pit. 0.3 on the path.
 float segD(vec2 p, vec2 a, vec2 b){ vec2 q=p-a, e=b-a; return length(q - e*clamp(dot(q,e)/dot(e,e),0.0,1.0)); }
+// distance to the plan of the house and its wider terrace, negative inside
+float footprint(vec2 p){
+  vec2 h = abs(p - vec2(0.0, 0.12)) - vec2(4.80, 3.70), t = abs(p - vec2(0.0, -5.85)) - vec2(6.72, 2.45);
+  return min(max(h.x, h.y), max(t.x, t.y));
+}
 float growMask(vec2 p){
-  vec2 h = abs(p - vec2(0.0, -2.1)) - vec2(6.72, 6.2);
-  float m = smoothstep(-0.02, 0.22, max(h.x, h.y));
+  float m = smoothstep(-0.02, 0.22, footprint(p));
   vec2 s = abs(p - vec2(0.4, -8.7)) - vec2(1.56, 0.62);
   m *= smoothstep(-0.02, 0.18, max(s.x, s.y));
   m *= smoothstep(0.95, 1.25, length(p - vec2(-5.0, -12.4)));
@@ -140,6 +175,13 @@ export const floorAt = (x: number, z: number) => {
   return terrain(x, z);
 };
 
+/** What a foot lands on. */
+export const surfaceAt = (x: number, z: number) => {
+  if (z > -3.5) return "wood";
+  if (z > -8.2 && Math.abs(x) < 6.7) return "deck";
+  return z > -9.28 && x > -1.2 && x < 2 ? "stone" : "grass";
+};
+
 /** Shared uniforms: one object identity used by every material, updated once per frame. */
 export const U = {
   uTime: { value: 0 },
@@ -154,6 +196,21 @@ export const U = {
   uMoon: { value: MOON.clone() },
   uCam: { value: new Vector3() },
   uExposure: { value: 1 },
+  /** 0 is black: the picture fades in from it */
+  uFade: { value: 0 },
+  /** the tree, 1 right after someone shakes it */
+  uShake: { value: 0 },
+  uShakeAt: { value: -100 },
+  /** air coming through the open door, 0..1 */
+  uDraft: { value: 0 },
+  /** where feet pressed the grass down: x, z, how much is left of it */
+  uFeet: { value: Array.from({ length: 8 }, () => new Vector3(0, 0, 0)) },
+  /** rings on the pool: x, z, when, how strong */
+  uRings: { value: Array.from({ length: 6 }, () => new Vector4(0, 0, -100, 0)) },
+  uFireworksAt: { value: -100 },
+  /** the fire pit: lit by the lamps at night or by hand, and how long ago it was fed */
+  uFire: { value: 0 },
+  uFedAt: { value: -100 },
   /** brightest sky radiance; lowered while the reflection probe is taken so the sun cannot sparkle */
   uSkyMax: { value: 40 },
 };
@@ -161,6 +218,9 @@ export const U = {
 const ss = smooth;
 const mix3 = (out: Color, d: number[], k: number[], n: number[], wd: number, wk: number, wn: number) =>
   out.setRGB(d[0] * wd + k[0] * wk + n[0] * wn, d[1] * wd + k[1] * wk + n[1] * wn, d[2] * wd + k[2] * wk + n[2] * wn);
+
+/** While the picture is still black everything is drawn once, so no shader compiles in the middle of a walk. */
+export const warming = () => U.uFade.value < 0.1;
 
 /** Drives every light colour from one number: 0 = afternoon, 0.5 = sunset, 1 = night. */
 export const applyNight = (n: number) => {

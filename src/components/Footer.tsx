@@ -76,7 +76,7 @@ export const Footer = () => {
               Currently
             </div>
             <p className="text-sm leading-relaxed text-foreground/80">
-              Full-Stack Engineer at <span className="text-gradient font-medium">Alsaqefah</span> — open to interesting collaborations and conversations.
+              <span className="text-gradient font-medium">Freelance</span> full-stack and forward deployed engineer — open to interesting collaborations and conversations.
             </p>
           </div>
 

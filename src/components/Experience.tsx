@@ -77,15 +77,17 @@ export const Experience = () => {
               </div>
 
               {/* Status pulse */}
-              <div className="absolute top-6 left-6 flex items-center gap-2">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-                </span>
-                <span className="text-[10px] font-mono uppercase tracking-[0.3em] text-emerald-400">
-                  Current role
-                </span>
-              </div>
+              {role.period.endsWith("Present") && (
+                <div className="absolute top-6 left-6 flex items-center gap-2">
+                  <span className="relative flex h-2 w-2">
+                    <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                  </span>
+                  <span className="text-[10px] font-mono uppercase tracking-[0.3em] text-emerald-400">
+                    Current role
+                  </span>
+                </div>
+              )}
 
               <div className="mt-12 grid lg:grid-cols-12 gap-8 lg:gap-12">
                 {/* Left: Meta */}

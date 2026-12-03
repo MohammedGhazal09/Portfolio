@@ -1,8 +1,8 @@
-import { lazy, Suspense } from "react";
+import { Component, lazy, Suspense, type ReactNode } from "react";
 import { Toaster } from "./components/ui/toaster";
 import { Toaster as Sonner } from "./components/ui/sonner";
 import { TooltipProvider } from "./components/ui/tooltip";
-import { BrowserRouter, Outlet, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Navigate, Outlet, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "./components/ThemeProvider";
 import { SmoothScrollProvider } from "./components/SmoothScrollProvider";
 import { ScrollProgress } from "./components/ScrollProgress";
@@ -15,6 +15,13 @@ import NotFound from "./pages/NotFound";
 import "./lib/gsap";
 
 const Room = lazy(() => import("./pages/Room"));
+
+/** If the room cannot load (blocked download, lost GPU), visitors still get the work. */
+class RoomGuard extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError = () => ({ failed: true });
+  render = () => (this.state.failed ? <Navigate to="/work" replace /> : this.props.children);
+}
 
 const Shell = () => (
   <SmoothScrollProvider>
@@ -34,15 +41,17 @@ const App = () => (
       <BrowserRouter>
         <Routes>
           <Route
-            path="/room"
+            path="/"
             element={
-              <Suspense fallback={<div className="fixed inset-0 bg-[#0b0d0a]" />}>
-                <Room />
-              </Suspense>
+              <RoomGuard>
+                <Suspense fallback={<div className="fixed inset-0 bg-[#0b0d0a]" />}>
+                  <Room />
+                </Suspense>
+              </RoomGuard>
             }
           />
           <Route element={<Shell />}>
-            <Route path="/" element={<Index />} />
+            <Route path="/work" element={<Index />} />
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />
           </Route>

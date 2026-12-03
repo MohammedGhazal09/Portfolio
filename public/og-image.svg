@@ -40,7 +40,7 @@
   <text x="80" y="400" font-family="'Space Grotesk', system-ui, sans-serif" font-size="120" font-weight="800" fill="url(#text)" letter-spacing="-6">Ghazal.</text>
 
   <!-- Subhead -->
-  <text x="80" y="475" font-family="'Inter', system-ui, sans-serif" font-size="32" font-weight="400" fill="rgba(255,255,255,0.7)">Full-Stack MERN Developer · Madinah, KSA</text>
+  <text x="80" y="475" font-family="'Inter', system-ui, sans-serif" font-size="32" font-weight="400" fill="rgba(255,255,255,0.7)">Full-Stack Engineer · Madinah, KSA</text>
 
   <!-- Stack pills -->
   <g font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="14" letter-spacing="2" fill="rgba(255,255,255,0.85)">

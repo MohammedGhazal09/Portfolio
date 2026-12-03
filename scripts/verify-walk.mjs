@@ -7,8 +7,8 @@
  * Between neighbouring numbers it is constant, so checking one point in every cell of that grid checks the whole plane.
  * All constants are whole centimetres, so the grid itself is exact integer arithmetic.
  */
-import { blocked, BOXES, DOOR_BOX, EYE, LIMIT, LIMIT_SIDES, MAX_STEP, RADIUS } from "../src/room/world.ts";
-import { POINTS, START } from "../src/room/spot-points.ts";
+import { blocked, BOXES, DOOR_BOX, EYE, floorAt, LIMIT, LIMIT_SIDES, MAX_STEP, RADIUS } from "../src/room/world.ts";
+import { POINTS, sameSide, START } from "../src/room/spot-points.ts";
 
 const cm = (v) => {
   const n = Math.round(v * 100);
@@ -73,10 +73,11 @@ const flood = (door) => {
       }
   }
   // distance from a point to the nearest reached cell
-  const near = (x, z) => {
+  const near = (x, z, may = () => true) => {
     let best = Infinity;
     for (const k of seen) {
       const [i, j] = k.split(",").map(Number);
+      if (!may(mid(zs, j))) continue;
       const dx = Math.max(xs[i] / 100 - x, 0, x - xs[i + 1] / 100);
       const dz = Math.max(zs[j] / 100 - z, 0, z - zs[j + 1] / 100);
       best = Math.min(best, Math.hypot(dx, dz));
@@ -88,8 +89,11 @@ const flood = (door) => {
 const shut = flood(false);
 const open = flood(true);
 for (const [id, p] of Object.entries(POINTS)) {
-  const d = Math.hypot(shut.near(p.at[0], p.at[2]), p.at[1] - EYE);
-  check(d < p.reach, `${id} can be reached: closest standing place is ${d.toFixed(2)} m away, reach is ${p.reach} m`);
+  const outside = p.at[2] < -3.5 && id !== "door";
+  const flat = (outside ? open : shut).near(p.at[0], p.at[2], (z) => sameSide(id, p, z));
+  // the meadow floor rolls: take the eye height at the thing itself, a metre away it differs by centimetres
+  const d = Math.hypot(flat, p.at[1] - EYE - (outside ? floorAt(p.at[0], p.at[2]) : 0));
+  check(d < p.reach - 0.1, `${id} can be reached: closest standing place is ${d.toFixed(2)} m away, reach is ${p.reach} m`);
 }
 for (const [name, x, z] of [["terrace", 0, -5], ["path", -3, -17], ["bench under the tree", -6.5, -26.6], ["far meadow", 20, -40]]) {
   check(open.near(x, z) === 0, `${name} can be reached through the open door`);

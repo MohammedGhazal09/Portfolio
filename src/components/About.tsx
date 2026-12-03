@@ -125,7 +125,7 @@ export const About = () => {
             <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-700 bg-[radial-gradient(circle_at_var(--mx,50%)_var(--my,50%),hsl(var(--primary)/0.15),transparent_50%)]" />
             <Code2 className="h-7 w-7 text-primary mb-6" />
             <p className="text-2xl md:text-3xl font-light leading-relaxed">
-              I'm a <span className="font-bold text-foreground text-gradient">Full-Stack MERN Developer</span> who treats the browser like a craft, not a checkbox.
+              I'm a <span className="font-bold text-foreground text-gradient">Full-Stack Engineer</span> who treats the browser like a craft, not a checkbox.
             </p>
             <p className="text-base md:text-lg text-muted-foreground leading-relaxed mt-6">
               Skilled in modern UI/UX design, RESTful API integration, responsive layouts,

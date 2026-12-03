@@ -15,6 +15,8 @@ export default defineConfig(() => ({
     react(),
     // Image optimization - supports WebP, AVIF conversion and lazy loading
     imagetools({
+      // baked light: re-encoding would ruin it
+      exclude: ['public/**/*', 'src/room/assets/**/*'],
       defaultDirectives: (url) => {
         if (url.searchParams.has('optimized')) {
           return new URLSearchParams({

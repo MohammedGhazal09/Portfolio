@@ -1,5 +1,5 @@
 import { Color, type IUniform, type MeshStandardMaterial, type Texture, type WebGLProgramParametersWithUniforms } from "three";
-import { U } from "./world";
+import { U, WIND_GLSL } from "./world";
 
 /**
  * Cycles-baked lighting. Light lives in two lightmaps (day, night) or in vertex colours
@@ -15,11 +15,36 @@ export const PROBE: Record<string, IUniform> = {
   uProbePos: { value: [0.2, 1.5, -0.6] },
 };
 
-type Opts = { lmDay?: Texture; lmNight?: Texture; /** outdoor uniforms: marks the flowering crown, which is lit by the live sun instead of the bake */
-  bloom?: Record<string, IUniform>; emissive?: Color; reflect?: number; bark?: boolean; globes?: boolean };
+/** How far a wool tuft stands up from the rug, and how it stays thinner towards its tip. */
+const FUR = {
+  sway: "vec3(0.0, aShell*0.026, 0.0) + aShell*aShell*0.010*vec3(n21(p.xz*23.0)-0.5, 0.0, n21(p.xz*23.0+7.0)-0.5)",
+  vertex: "attribute float aShell; varying float vShell;",
+  set: "vShell = aShell;",
+  pars: "varying float vShell;",
+  map: `{
+    float near = 1.0 - smoothstep(2.0, 6.0, length(vWPos - cameraPosition));
+    vec2 q = vWPos.xz*210.0, c = floor(q); float len = 0.45 + 0.55*h21(c);
+    vec2 o = fract(q) - 0.5 - 0.22*(vec2(h21(c+3.1), h21(c+9.7)) - 0.5);
+    if (vShell > 0.0 && (vShell > len || length(o) > mix(0.72, 0.60*(1.0 - vShell/len*0.75), near))) discard;
+    diffuseColor.rgb *= mix(0.80, mix(0.42, 1.12, vShell), near) * (0.92 + 0.16*n21(vWPos.xz*5.0));
+  }`,
+};
 
-export const bake = (m: MeshStandardMaterial, { lmDay, lmNight, bloom, emissive, reflect = 1, bark, globes }: Opts) => {
+type Opts = {
+  lmDay?: Texture;
+  lmNight?: Texture;
+  emissive?: Color;
+  reflect?: number;
+  bark?: boolean;
+  globes?: boolean;
+  /** world-space movement, as GLSL in p */
+  sway?: string;
+  fur?: boolean;
+};
+
+export const bake = (m: MeshStandardMaterial, { lmDay, lmNight, emissive, reflect = 1, bark, globes, sway, fur }: Opts) => {
   const vertex = !lmDay;
+  const move = fur ? FUR.sway : sway;
   m.vertexColors = false;
   m.envMapIntensity = reflect;
   // a refraction pass would redraw the scene every frame and breaks cube capture
@@ -33,21 +58,33 @@ export const bake = (m: MeshStandardMaterial, { lmDay, lmNight, bloom, emissive,
       uDayTint: U.uDayTint,
       uLamp: U.uLamp,
       uSkyAmb: U.uAmb,
+      uTime: U.uTime,
+      uShake: U.uShake,
+      uDraft: U.uDraft,
       uLmNight: { value: lmNight ?? null },
       uGlow: { value: emissive ?? new Color(0, 0, 0) },
-      ...bloom,
     });
     s.vertexShader = s.vertexShader
       .replace(
         "#include <common>",
         `#include <common>
         varying vec3 vWPos;
+        ${move ? WIND_GLSL : ""}
+        ${fur ? FUR.vertex : ""}
         ${vertex ? "attribute vec4 color; varying vec4 vBk;" : ""}`,
       )
       .replace(
         "#include <project_vertex>",
-        `#include <project_vertex>
-        vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        `${
+          move
+            ? `vec3 p = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vWPos = p + ${move};
+        vec4 mvPosition = viewMatrix * vec4(vWPos, 1.0);
+        gl_Position = projectionMatrix * mvPosition;`
+            : `#include <project_vertex>
+        vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        }
+        ${fur ? FUR.set : ""}
         ${vertex ? "vBk = color;" : ""}`,
       );
     s.fragmentShader = s.fragmentShader
@@ -57,7 +94,7 @@ export const bake = (m: MeshStandardMaterial, { lmDay, lmNight, bloom, emissive,
         varying vec3 vWPos;
         uniform vec3 uSkyAmb, uDayTint, uProbeMin, uProbeMax, uProbePos, uGlow;
         uniform float uLamp;
-        ${bloom ? "uniform vec3 uSun, uSunCol, uAmb;" : ""}
+        ${fur ? WIND_GLSL + FUR.pars : ""}
         ${vertex ? "varying vec4 vBk;" : "uniform sampler2D uLmNight;"}
         // decode day light. A camera would fill these shadows: exponent 2.45 instead of 3 opens them up and calms highlights
         vec3 lift(vec3 x){ return pow(max(x, 0.0), vec3(2.45)) * ${(DAY_RANGE * 0.8).toFixed(2)}; }
@@ -107,20 +144,7 @@ export const bake = (m: MeshStandardMaterial, { lmDay, lmNight, bloom, emissive,
             : `vec3 ld = texture2D(lightMap, vLightMapUv).rgb, ln = texture2D(uLmNight, vLightMapUv).rgb;
                vec3 bk = lift(ld) * uDayTint + dark(ln) * uLamp;`
         }
-        ${
-          bloom
-            ? `{ // crown: one big soft volume, petals glow when the sun is behind them
-          vec3 cn = normalize(vWPos - vec3(-9.0, 4.6, -30.0)), vd = normalize(vWPos - cameraPosition);
-          float ao = 0.35 + 0.65 * smoothstep(0.0, 0.55, vk.r);
-          float wrap = clamp(dot(cn, uSun) * 0.55 + 0.45, 0.0, 1.0);
-          float through = pow(max(dot(vd, uSun), 0.0), 2.5) * 0.9 + 0.12;
-          float night = vk.a * vk.a * vk.a;
-          bk = uAmb * (0.30 + 0.25 * cn.y) * (1.0 + uLamp) * ao + uSunCol * ao * (wrap * 0.34 + through * 0.42) + night * vec3(2.1, 1.25, 0.62) * uLamp;
-        }`
-            : ""
-        }
-        ${bloom ? "bk += uplight(normalize(vWPos - vec3(-9.0, 4.6, -30.0)), 0.75) * 15.0 * (0.25 + 0.75 * smoothstep(0.0, 0.6, vBk.r));" : ""}
-        ${bloom ? "" : "bk += uplight(inverseTransformDirection(normal, viewMatrix), 0.25) * 12.0;"}
+        bk += uplight(inverseTransformDirection(normal, viewMatrix), 0.25) * 12.0;
         ${bark ? "bk += uSkyAmb * 0.34; // the bake leaves the trunk black against the bright meadow" : ""}
         irradiance += bk * PI;
         #ifdef USE_ENVMAP
@@ -128,19 +152,10 @@ export const bake = (m: MeshStandardMaterial, { lmDay, lmNight, bloom, emissive,
           radiance += getIBLRadiance(geometryViewDir, geometryNormal, material.roughness) * clamp(dot(bk, vec3(1.6)) + 0.12, 0.0, 1.0);
         #endif`,
       )
-      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n totalEmissiveRadiance += uGlow * uLamp;`);
-    if (bloom)
-      s.fragmentShader = s.fragmentShader.replace(
-        "#include <map_fragment>",
-        `#include <map_fragment>
-        { // jacaranda in flower: most leaves become petals
-          float l = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2));
-          vec3 petal = min(l * 1.6, 0.34) * mix(vec3(1.35, 0.72, 2.5), vec3(1.9, 1.15, 2.75), fract(vBk.b * 7.0));
-          diffuseColor.rgb = mix(diffuseColor.rgb * vec3(1.2, 1.35, 0.8), petal, step(vBk.b, 0.8));
-        }`,
-      );
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n totalEmissiveRadiance += uGlow * uLamp${globes ? " * globe()" : ""};`);
+    if (fur) s.fragmentShader = s.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>\n${FUR.map}`);
   };
-  m.customProgramCacheKey = () => `bake-${vertex}-${!!bloom}-${!!bark}-${!!globes}`;
+  m.customProgramCacheKey = () => `bake-${vertex}-${!!bark}-${!!globes}-${move ?? ""}`;
   m.needsUpdate = true;
   return m;
 };

@@ -1,9 +1,9 @@
-"""Turns the raw bake (.cache) into the small files the site ships (public/room). Run after bake.py with plain CPython."""
+"""Turns the raw bake (.cache) into the small files the site ships (src/room/assets). Run after bake.py with plain CPython."""
 import os, sys, subprocess, shutil
 import bpy
 import numpy as np
 from PIL import Image
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..")); C = f"{ROOT}/.cache"; OUT = f"{ROOT}/public/room"
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..")); C = f"{ROOT}/.cache"; OUT = f"{ROOT}/src/room/assets"
 RANGE = {"day": 4.0, "night": 1.5}
 
 def denoise(a):
@@ -65,7 +65,7 @@ def models():
     def gt(*a): subprocess.run([npx, "gltf-transform", *a], check=True, cwd=ROOT, stdout=subprocess.DEVNULL)
     for n, size in (("room", 1024), ("tree", 1024)):
         src, t = f"{C}/out/{n}.glb", f"{C}/out/_{n}.glb"
-        gt("dedup", src, t); gt("resize", t, t, "--width", str(size), "--height", str(size))
+        gt("dedup", src, t); gt("resize", t, t, "--width", str(size), "--height", str(size), "--pattern", "!(herringbone*)")  # the floor fills half the screen and keeps 2k
         gt("resize", t, t, "--width", "512", "--height", "512", "--pattern", SMALL)
         gt("webp", t, t, "--quality", "82"); gt("weld", t, t)
         gt("meshopt", t, f"{OUT}/{n}.glb", "--level", "medium", "--quantize-position", "16", "--quantize-texcoord", "16", "--quantize-normal", "10", "--quantize-color", "8")

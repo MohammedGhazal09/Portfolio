@@ -15,5 +15,6 @@ export const NAV: { id: SpotId; text: string }[] = [
   { id: "linkedin", text: "LinkedIn Assistant" },
   { id: "about", text: "About" },
   { id: "experience", text: "Experience" },
+  { id: "cv", text: "CV" },
   { id: "contact", text: "Contact" },
 ];

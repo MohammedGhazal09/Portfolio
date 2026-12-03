@@ -1,89 +1,24 @@
-import { useGLTF, useTexture } from "@react-three/drei";
+import { useTexture } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo } from "react";
 import {
+  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   DoubleSide,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
-  Mesh,
-  MeshStandardMaterial,
   NoColorSpace,
   PlaneGeometry,
   RepeatWrapping,
   ShaderMaterial,
   SRGBColorSpace,
 } from "three";
-import { bake } from "./baked";
+import { file } from "./files";
+import { Jacaranda } from "./Tree";
+import { OUTDOOR_GLSL, rand, useOutdoor, type Outdoor } from "./outdoor";
 import type { Quality } from "./quality";
 import { TERRAIN_GLSL, terrain, U } from "./world";
-
-const rand = (seed: number) => () => {
-  seed = (seed + 0x6d2b79f5) | 0;
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
-
-const OUTDOOR_GLSL = /* glsl */ `
-uniform float uTime, uNight, uLamp, uSkyMax;
-uniform vec3 uSunCol, uAmb, uFog, uFogSun, uSun, uMoon, uCam;
-uniform sampler2D uGroundDay, uGroundNight;
-float h21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
-float n21(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
-  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
-vec3 aerial(vec3 col, vec3 wp){
-  vec3 v = wp - uCam; float d = length(v); v /= d;
-  float f = 1.0 - exp(-max(d-18.0,0.0)*0.0026);
-  float s = pow(max(dot(v,uSun),0.0), 5.0);
-  return mix(col, uFog*0.9 + uFogSun*s*0.8, f*0.92);
-}
-// x: how much sun reaches the ground here (baked house + tree shadows, drifting cloud shade); yzw: baked lamp glow
-vec4 groundLight(vec2 p){
-  vec2 uv = vec2((p.x+32.0)/64.0, (-p.y-2.0)/64.0);
-  float sun = 1.0; vec3 glow = vec3(0.0);
-  if (all(greaterThan(uv, vec2(0.002))) && all(lessThan(uv, vec2(0.998)))) {
-    float g = texture2D(uGroundDay, uv).r; g = g*g*g*4.0;
-    sun = clamp((g-0.45)/1.3, 0.0, 1.0);
-    vec3 n = texture2D(uGroundNight, uv).rgb; glow = n*n*n*1.5 * uLamp;
-  }
-  // spots under the jacaranda
-  vec2 ta = p - vec2(-10.9,-28.2), tb = p - vec2(-6.9,-28.6);
-  glow += vec3(1.0,0.66,0.36) * uLamp * 0.55 * (exp(-dot(ta,ta)*0.16) + exp(-dot(tb,tb)*0.16));
-  glow *= step(10.0, uSkyMax); // lit grass would stain the floor in the reflection probe
-  float cl = n21(p*0.011 + vec2(uTime*0.018, uTime*0.009));
-  sun *= mix(1.0, smoothstep(0.28, 0.5, cl)*0.75+0.25, (1.0-uNight)*smoothstep(10.0, 40.0, length(p)));
-  return vec4(sun, glow);
-}
-`;
-
-const useOutdoor = () => {
-  const [gd, gn] = useTexture(["/room/ground_day.webp", "/room/ground_night.webp"]);
-  return useMemo(() => {
-    for (const t of [gd, gn]) {
-      t.colorSpace = NoColorSpace;
-      t.flipY = true;
-      t.needsUpdate = true;
-    }
-    return {
-      uTime: U.uTime,
-      uNight: U.uNight,
-      uLamp: U.uLamp,
-      uSkyMax: U.uSkyMax,
-      uSunCol: U.uSunCol,
-      uAmb: U.uAmb,
-      uFog: U.uFog,
-      uFogSun: U.uFogSun,
-      uSun: U.uSun,
-      uMoon: U.uMoon,
-      uCam: U.uCam,
-      uGroundDay: { value: gd },
-      uGroundNight: { value: gn },
-    };
-  }, [gd, gn]);
-};
-type Outdoor = ReturnType<typeof useOutdoor>;
 
 /** Albedo of the meadow seen as a whole. Ground, far tufts and near tips all agree on it, so layers melt into each other. */
 const MEADOW_GLSL = /* glsl */ `
@@ -96,7 +31,7 @@ vec3 meadowColor(vec2 p){
 
 /* ------------------------------------------------------------------ terrain */
 const Terrain = ({ outdoor }: { outdoor: Outdoor }) => {
-  const tex = useTexture("/room/grass.webp");
+  const tex = useTexture(file("grass.webp"));
   const [geo, mat] = useMemo(() => {
     tex.wrapS = tex.wrapT = RepeatWrapping;
     tex.colorSpace = SRGBColorSpace;
@@ -122,9 +57,8 @@ const Terrain = ({ outdoor }: { outdoor: Outdoor }) => {
       fragmentShader: `${OUTDOOR_GLSL}${TERRAIN_GLSL}${MEADOW_GLSL}
       uniform sampler2D uTex; varying vec3 vP, vN;
       void main(){
-        // hole under the house and terrace
-        vec2 h = abs(vP.xz - vec2(0.0,-2.1)) - vec2(6.5, 6.0);
-        if (max(h.x,h.y) < 0.0) discard;
+        float fp = footprint(vP.xz);
+        if (fp < -0.17) discard; // hole under the house and terrace
         vec3 n = normalize(vN);
         vec3 t = texture2D(uTex, vP.xz*0.32).rgb;
         float l = dot(t, vec3(0.33));
@@ -142,13 +76,34 @@ const Terrain = ({ outdoor }: { outdoor: Outdoor }) => {
         float nl = max(dot(n, uSun), 0.0)*0.75+0.12;
         vec3 v = normalize(uCam - vP);
         float back = pow(max(dot(-v, uSun), 0.0), 3.0) * 0.6;
-        vec3 col = alb * (uAmb*(0.55+0.45*n.y) + uSunCol*gl.x*(nl + back) + gl.yzw*2.2);
+        vec3 col = alb * (uAmb*(0.55+0.45*n.y)*mix(0.4, 1.0, smoothstep(-0.1,1.1,fp)) + uSunCol*gl.x*(nl + back) + gl.yzw*2.2);
         gl_FragColor = vec4(aerial(col, vP), 1.0);
       }`,
     });
     return [g, m];
   }, [outdoor, tex]);
   return <mesh geometry={geo} material={mat} frustumCulled={false} />;
+};
+
+/** Stone ledge under the side windows, on top of the open plinth. */
+const Ledges = ({ outdoor }: { outdoor: Outdoor }) => {
+  const [geo, mat] = useMemo(
+    () => [
+      new BoxGeometry(0.27, 0.05, 2.02),
+      new ShaderMaterial({
+        uniforms: { ...outdoor },
+        vertexShader: `varying vec3 vP; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+        fragmentShader: `${OUTDOOR_GLSL} varying vec3 vP;
+        void main(){
+          vec3 alb = vec3(0.28,0.24,0.19) * (0.7 + 0.3*n21(vP.xz*9.0) + 0.3*n21(vP.xz*37.0));
+          vec4 gl = groundLight(vP.xz);
+          gl_FragColor = vec4(alb * (uAmb*0.45 + uSunCol*gl.x*0.4 + gl.yzw), 1.0);
+        }`,
+      }),
+    ],
+    [outdoor],
+  );
+  return [-4.635, 4.635].map((x) => <mesh key={x} geometry={geo} material={mat} position={[x, -0.15, -2.49]} />);
 };
 
 /* -------------------------------------------------------------------- grass */
@@ -197,10 +152,10 @@ const GrassLayer = ({ outdoor, count, size, seg, tuft, height, width, inner, see
     g.setAttribute("aI", new InstancedBufferAttribute(a, 4));
     g.instanceCount = count;
     const m = new ShaderMaterial({
-      uniforms: { ...outdoor },
+      uniforms: { ...outdoor, uFeet: U.uFeet },
       side: DoubleSide,
       vertexShader: `${OUTDOOR_GLSL}${TERRAIN_GLSL}${MEADOW_GLSL}
-      attribute vec4 aI;
+      attribute vec4 aI; uniform vec3 uFeet[8];
       varying vec3 vP, vN, vTip; varying float vT, vR; varying vec4 vGL;
       void main(){
         vec2 c = uCam.xz;
@@ -221,16 +176,23 @@ const GrassLayer = ({ outdoor, count, size, seg, tuft, height, width, inner, see
         if (h < 0.01) { gl_Position = vec4(2.0,2.0,2.0,1.0); return; }
         float t = position.y;
         // wind: slow rolling gusts plus flutter
-        vec2 wd = normalize(vec2(0.86, 0.5));
-        float gust = n21(p*0.06 - wd*uTime*0.85); gust = smoothstep(0.25, 0.95, gust);
+        vec2 wd = WIND;
+        float gust = gustAt(p);
         float fl = sin(uTime*(2.2+1.8*r) + r*40.0 + dot(p,wd)*1.2) * 0.12;
+        // feet press blades down and part them; they stand up again slowly
+        vec2 part = vec2(0.0); float pressed = 0.0;
+        ${inner < 20 ? `if (d < 9.0) for (int i = 0; i < 8; i++) {
+          vec2 f = p - uFeet[i].xy; float q = uFeet[i].z * smoothstep(0.62, 0.10, length(f));
+          part += f / (length(f) + 0.02) * q; pressed = max(pressed, q);
+        }` : ""}
+        h *= 1.0 - 0.5*pressed;
         float bend = (0.16 + 0.5*r2*0.5 + gust*0.62 + fl*(0.4+gust)) ;
         vec2 dir = normalize(mix(vec2(cos(ang),sin(ang)), wd, 0.25+0.55*gust));
         float cv = t*t;
         vec3 q;
         vec2 side = vec2(-sin(ang), cos(ang));
         float w = ${width.toFixed(4)} * (0.7+0.6*r) * mix(1.0, 1.0 + d*0.03, ${inner > 0 ? "1.0" : "0.0"});
-        q.xz = p + side*position.x*w + dir*bend*cv*h;
+        q.xz = p + side*position.x*w + (dir*bend + part*1.1)*cv*h;
         q.y = terrainH(p) + h*t*(1.0 - 0.22*bend*cv) - 0.02;
         vP = q; vT = t; vR = r;
         vTip = meadowColor(p) * mix(vec3(1.15), vec3(1.65,1.45,1.35), r) + vec3(0.16,0.12,0.04)*step(0.90, r2)*(1.0-smoothstep(10.0,40.0,d));
@@ -261,7 +223,7 @@ const GrassLayer = ({ outdoor, count, size, seg, tuft, height, width, inner, see
     return [g, m];
   }, [outdoor, count, size, seg, tuft, height, width, inner, seed]);
   useEffect(() => () => { geo.dispose(); mat.dispose(); }, [geo, mat]);
-  return <mesh geometry={geo} material={mat} frustumCulled={false} />;
+  return <mesh geometry={geo} material={mat} frustumCulled={false} layers={1} />;
 };
 
 /* ------------------------------------------------------------------ flowers */
@@ -318,8 +280,8 @@ const Flowers = ({ outdoor, count }: { outdoor: Outdoor; count: number }) => {
         float on = step(aI.z, clus*0.95+0.03) * (1.0 - smoothstep(24.0,28.0,max(e2.x,e2.y))) * (1.0 - smoothstep(34.0,44.0,d)) * step(0.55, growMask(p));
         if (on < 0.02) { gl_Position = vec4(2.0,2.0,2.0,1.0); return; }
         float h = (0.27+0.24*aI.w);
-        vec2 wd = normalize(vec2(0.86, 0.5));
-        float gust = smoothstep(0.25,0.95,n21(p*0.06 - wd*uTime*0.85));
+        vec2 wd = WIND;
+        float gust = gustAt(p);
         vec2 sw = wd*(0.05+0.16*gust) + 0.02*vec2(sin(uTime*2.6+aI.z*50.0), cos(uTime*2.1+aI.w*50.0));
         float sc = (0.5+0.5*fract(aI.w*7.0)) * (1.0 + d*0.022);
         float t = min(position.y,1.0);
@@ -344,7 +306,7 @@ const Flowers = ({ outdoor, count }: { outdoor: Outdoor; count: number }) => {
     });
     return [g, m];
   }, [outdoor, count]);
-  return <mesh geometry={geo} material={mat} frustumCulled={false} />;
+  return <mesh geometry={geo} material={mat} frustumCulled={false} layers={1} />;
 };
 
 /* ---------------------------------------------------------------- mountains */
@@ -431,7 +393,7 @@ const Mountains = ({ outdoor }: { outdoor: Outdoor }) => {
 
 /* ----------------------------------------------------------- distant trees */
 const FarTrees = ({ outdoor, count }: { outdoor: Outdoor; count: number }) => {
-  const atlas = useTexture("/room/trees.webp");
+  const atlas = useTexture(file("trees.webp"));
   const [geo, mat] = useMemo(() => {
     atlas.colorSpace = NoColorSpace;
     atlas.flipY = true;
@@ -476,19 +438,25 @@ const FarTrees = ({ outdoor, count }: { outdoor: Outdoor; count: number }) => {
       side: DoubleSide,
       alphaToCoverage: true,
       vertexShader: `${OUTDOOR_GLSL}
-      attribute vec4 aP; attribute vec2 aK; varying vec2 vUv; varying vec3 vP; varying float vR;
+      attribute vec4 aP; attribute vec2 aK; varying vec2 vUv; varying vec3 vP; varying float vR, vG;
       void main(){
         vec2 f = normalize(uCam.xz - aP.xz); vec2 s = vec2(f.y, -f.x);
         vec3 q = vec3(aP.x, aP.y + position.y*aP.w, aP.z); q.xz += s*position.x*aP.w;
-        q.x += sin(uTime*0.9 + aK.y*30.0 + position.y*2.0)*0.06*position.y;
+        // crowns lean as the gust passes, then swing back
+        float g = gustAt(aP.xz*0.6), y2 = position.y*position.y;
+        q.x += aP.w*y2*(WIND.x*(0.010+0.050*g) + 0.010*sin(uTime*(0.8+0.5*aK.y) + aK.y*30.0));
+        vG = g;
         float u = position.x + 0.5; if (aK.y > 0.5) u = 1.0 - u;
         vUv = vec2((aK.x + 0.004 + u*0.992)/4.0, position.y); vP = q; vR = aK.y;
         gl_Position = projectionMatrix * viewMatrix * vec4(q,1.0);
       }`,
       fragmentShader: `${OUTDOOR_GLSL}
-      uniform sampler2D uAtlas; varying vec2 vUv; varying vec3 vP; varying float vR;
+      uniform sampler2D uAtlas; varying vec2 vUv; varying vec3 vP; varying float vR, vG;
       void main(){
-        vec4 t = texture2D(uAtlas, vUv);
+        // foliage churns: leaves slide over one another, more so in a gust
+        vec2 k = vUv*vec2(90.0, 24.0) + vR*40.0; float crown = smoothstep(0.18, 0.45, vUv.y);
+        vec2 j = vec2(sin(uTime*2.3 + k.y*1.3 + 2.0*sin(k.x*0.7)), cos(uTime*1.9 + k.x*1.1)) * vec2(0.00085, 0.0030) * crown * (0.35+vG);
+        vec4 t = texture2D(uAtlas, vUv + j);
         float a = t.a; if (a < 0.35) discard;
         vec3 c = t.rgb*t.rgb * 2.3;                       // linear radiosity under the day sky
         float l = dot(c, vec3(0.333));
@@ -503,28 +471,6 @@ const FarTrees = ({ outdoor, count }: { outdoor: Outdoor; count: number }) => {
     return [g, m];
   }, [outdoor, atlas, count]);
   return <mesh geometry={geo} material={mat} frustumCulled={false} />;
-};
-
-/* ------------------------------------------------------------ hero jacaranda */
-const Jacaranda = ({ outdoor }: { outdoor: Outdoor }) => {
-  const { scene } = useGLTF("/room/tree.glb");
-  useMemo(() => {
-    scene.traverse((o) => {
-      if (!(o instanceof Mesh)) return;
-      const m = o.material as MeshStandardMaterial;
-      const leaves = m.name.includes("leaves");
-      m.side = DoubleSide;
-      m.roughness = 0.8;
-      m.metalness = 0;
-      if (leaves) {
-        m.alphaTest = 0.4;
-        m.transparent = false;
-        m.depthWrite = true;
-      }
-      bake(m, { bloom: leaves ? outdoor : undefined, bark: !leaves, reflect: leaves ? 0 : 0.15 });
-    });
-  }, [scene, outdoor]);
-  return <primitive object={scene} />;
 };
 
 /* ------------------------------------------------- fireflies and pollen */
@@ -571,7 +517,7 @@ const Motes = ({ outdoor }: { outdoor: Outdoor }) => {
   useFrame(({ gl, size }) => {
     mat.uniforms.uPx.value = (size.height * gl.getPixelRatio()) / 700;
   });
-  return <points geometry={geo} material={mat} frustumCulled={false} />;
+  return <points geometry={geo} material={mat} frustumCulled={false} layers={1} />;
 };
 
 export const Meadow = ({ q }: { q: Quality }) => {
@@ -579,13 +525,14 @@ export const Meadow = ({ q }: { q: Quality }) => {
   return (
     <>
       <Terrain outdoor={outdoor} />
+      <Ledges outdoor={outdoor} />
       <GrassLayer outdoor={outdoor} count={q.grassNear} size={14} seg={4} tuft={1} height={0.33} width={0.0135} inner={0} seed={1} />
       <GrassLayer outdoor={outdoor} count={q.grassMid} size={52} seg={2} tuft={3} height={0.36} width={0.026} inner={4} seed={2} />
       <GrassLayer outdoor={outdoor} count={q.grassFar} size={170} seg={2} tuft={3} height={0.42} width={0.075} inner={20} seed={3} />
       <Flowers outdoor={outdoor} count={q.flowers} />
       <Mountains outdoor={outdoor} />
       <FarTrees outdoor={outdoor} count={q.trees} />
-      <Jacaranda outdoor={outdoor} />
+      <Jacaranda outdoor={outdoor} petals={q.petals} />
       <Motes outdoor={outdoor} />
     </>
   );

@@ -60,7 +60,7 @@ export const Post = ({ q }: { q: Quality }) => {
     [],
   );
   const camera = useThree((s) => s.camera);
-  const ev = useRef({ v: 0, fade: 0 });
+  const ev = useRef({ v: 0 });
   useFrame((_, dt) => {
     // the eye adapts: brighter settings indoors and when looking away from the window
     const d = camera.getWorldDirection(new Vector3());
@@ -73,17 +73,17 @@ export const Post = ({ q }: { q: Quality }) => {
     const night = 2.1 + inside * 0.5;
     const open = get().open;
     const at = open ? spot(open) : null;
-    const goal = (n < 0.5 ? day + (dusk - day) * n * 2 : dusk + (night - dusk) * (n * 2 - 1)) * (at?.ev && n < 0.4 ? at.ev : 1);
+    const goal = (n < 0.5 ? day + (dusk - day) * n * 2 : dusk + (night - dusk) * (n * 2 - 1)) * (at?.ev && n < 0.4 ? at.ev : 1) * (get().scope ? 0.7 - 0.35 * n : 1);
     const k = ev.current;
     k.v = k.v === 0 ? goal : k.v + (goal - k.v) * (1 - Math.exp(-dt * 1.8));
-    k.fade = Math.min(1, k.fade + dt / 1.6);
+    U.uFade.value = Math.min(1, U.uFade.value + dt / 1.6);
     U.uExposure.value = k.v;
     // glow starts at the same brightness on screen, however wide the eye is open
     bloom.luminanceMaterial.threshold = 1.45 / k.v;
     film.uniforms.get("uEv")!.value = k.v;
     film.uniforms.get("uMoonlit")!.value = n;
     film.uniforms.get("uT")!.value = U.uTime.value;
-    film.uniforms.get("uFade")!.value = k.fade * k.fade;
+    film.uniforms.get("uFade")!.value = U.uFade.value ** 2;
   });
   return (
     <EffectComposer multisampling={q.msaa} frameBufferType={HalfFloatType} enableNormalPass={false}>

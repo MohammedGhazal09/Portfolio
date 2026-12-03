@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Moon, Sun, Menu, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useTheme } from "next-themes";
 import { gsap, ScrollTrigger } from "../lib/gsap";
 import { useMagnetic } from "../lib/magnetic";
@@ -142,8 +143,8 @@ export const Navigation = () => {
           )}
         >
           {/* Logo / monogram */}
-          <button
-            onClick={() => scrollTo("hero")}
+          <Link
+            to="/"
             data-cursor="hover"
             className="font-display font-bold text-xl tracking-tight px-3 py-2 hover:text-primary transition-colors"
             aria-label="Mohammed Ghazal — home"
@@ -151,7 +152,7 @@ export const Navigation = () => {
             <span className="text-gradient">M</span>
             <span className="text-foreground">G</span>
             <span className="text-primary">.</span>
-          </button>
+          </Link>
 
           {/* Desktop links */}
           <div className="hidden md:flex items-center gap-1">

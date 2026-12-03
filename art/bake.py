@@ -1,4 +1,4 @@
-"""Bakes day + night light into two lightmap atlases, vertex colours and a ground map, then exports public/room/*.
+"""Bakes day + night light into two lightmap atlases, vertex colours and a ground map, then exports src/room/assets/*.
 Encoding everywhere: stored = cbrt(radiosity / RANGE), day RANGE 4, night RANGE 1.5 (8 bit)."""
 import bpy, bmesh, os, sys, math, time
 import numpy as np
@@ -42,9 +42,10 @@ def densify(o, maxlen):
 for o in grp("furn2"): densify(o, .06 if ("table" in o.name and "set" not in o.name) else .16)
 for o in grp("props", "lamps", "furn2", "soft", "ext"): print("N", o.name, len(o.data.vertices), len(o.data.polygons), flush=True)
 if "STOP" in os.environ: sys.exit()
-vs = [join(grp("props", "furn2", "soft", "ext"), "vprops"), join(grp("lamps"), "vlamps")]
-vs[1].visible_shadow = vs[1].visible_diffuse = False  # globes must not block their own light
-for g in ("i_phone", "i_laptop", "i_notebook", "i_lamp", "i_shoe", "i_buzzer", "i_buzzer_top", "i_intercom", "door"): vs.append(join(grp(g), g))
+vs = [join(grp("props", "furn2", "soft", "ext"), "vprops")]
+for g in sorted({o["g"] for o in S.collection.objects if o.get("g", "").startswith("i_")} | {"door"}): vs.append(join(grp(g), g))
+for o in vs:
+    if o.name.startswith("i_pend"): o.visible_shadow = o.visible_diffuse = False  # globes must not block their own light
 vs += [o for o in grp("dyn") if o.name.startswith("art_")] + grp("tree")
 glass = join(grp("glass"), "glass"); dglass = join(grp("doorglass"), "door_glass")
 screens = [o for o in grp("dyn") if o.name.startswith("screen")]
@@ -129,7 +130,7 @@ def unwrap(o, RES):
                 l[uvl].uv = (x + pad / 2 + a, y + pad / 2 + b)
     bm.to_mesh(me); bm.free()
     print("UV", o.name, "charts", len(items), "texels/m", round(lo * RES, 1), "fill", round(float(cov), 3), flush=True)
-unwrap(lm1, RES1); unwrap(lm2, RES)
+unwrap(lm1, RES1); unwrap(lm2, RES1)
 
 # ---- ground catcher
 gm = bpy.data.meshes.new("ground"); gm.from_pydata([(-32, 2, -.46), (32, 2, -.46), (32, 66, -.46), (-32, 66, -.46)], [], [(0, 1, 2, 3)])
@@ -191,7 +192,7 @@ def bake_v(o, mode):
 for mode in ("day", "night"):
     light.setup(mode)
     S.cycles.samples = SPP
-    bake_img(lm1, f"lm1_{mode}", RES1); bake_img(lm2, f"lm2_{mode}", RES); bake_img(ground, f"ground_{mode}", 1024)
+    bake_img(lm1, f"lm1_{mode}", RES1); bake_img(lm2, f"lm2_{mode}", RES1); bake_img(ground, f"ground_{mode}", 1024)
     S.cycles.samples = max(64, SPP // 2)
     for o in vs: bake_v(o, mode)
 
@@ -226,4 +227,4 @@ def export(objs, path):
 os.makedirs(f"{ROOT}/out", exist_ok=True)
 trees = [o for o in vs if o.name.startswith("jacaranda")]
 export([lm1, lm2, glass, dglass, *screens, *[o for o in vs if o not in trees]], f"{ROOT}/out/room.glb")
-export(trees, f"{ROOT}/out/tree.glb")
+export([o for o in trees if "leaves" not in o.name], f"{ROOT}/out/tree.glb")  # the crown is art/trees.py bloom
