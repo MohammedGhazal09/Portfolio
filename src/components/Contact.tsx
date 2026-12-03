@@ -1,43 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { Github, Linkedin, Mail, Send, MapPin, Phone, Loader2, CheckCircle, ArrowUpRight } from "lucide-react";
+import { Send, Loader2, CheckCircle, ArrowUpRight } from "lucide-react";
 import { toast } from "sonner";
 import emailjs from "@emailjs/browser";
 import { gsap, SplitText } from "../lib/gsap";
 import { useMagnetic } from "../lib/magnetic";
+import { CHANNELS } from "../lib/content";
 
 const EMAILJS_SERVICE_ID = import.meta.env.VITE_EMAILJS_SERVICE_ID;
 const EMAILJS_TEMPLATE_ID = import.meta.env.VITE_EMAILJS_TEMPLATE_ID;
 const EMAILJS_PUBLIC_KEY = import.meta.env.VITE_EMAILJS_PUBLIC_KEY;
-
-type Channel = {
-  icon: typeof Mail;
-  label: string;
-  value: string;
-  href?: string;
-};
-
-const CHANNELS: Channel[] = [
-  {
-    icon: Mail,
-    label: "Email",
-    value: "mohammedghazal01@outlook.com",
-    href: "mailto:mohammedghazal01@outlook.com",
-  },
-  { icon: Phone, label: "Phone", value: "+966 58 102 6649", href: "tel:+966581026649" },
-  { icon: MapPin, label: "Location", value: "Madinah · GMT+3" },
-  {
-    icon: Github,
-    label: "GitHub",
-    value: "@MohammedGhazal09",
-    href: "https://github.com/MohammedGhazal09",
-  },
-  {
-    icon: Linkedin,
-    label: "LinkedIn",
-    value: "Mohammed Hamzah Ghazal",
-    href: "https://www.linkedin.com/in/mohammed-ghazal-784153231",
-  },
-];
 
 /** Floating-label input with subtle gradient underline on focus. */
 const Field = ({

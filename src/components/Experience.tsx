@@ -1,31 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Briefcase, ArrowUpRight } from "lucide-react";
 import { gsap, SplitText } from "../lib/gsap";
-
-type Role = {
-  index: string;
-  company: string;
-  title: string;
-  period: string;
-  location?: string;
-  highlights: string[];
-  link?: string;
-};
-
-const ROLES: Role[] = [
-  {
-    index: "01",
-    company: "Alsaqefah",
-    title: "Full-Stack Engineer",
-    period: "01/2026 — Present",
-    highlights: [
-      "Engineered full-stack features for enterprise-level applications serving thousands of users within a structured team environment.",
-      "Partnered with senior engineers and QA to deliver high-quality solutions on time and within scope.",
-      "Maintained high code quality standards through peer reviews, documentation, and adherence to team coding conventions.",
-      "Drove continuous improvement initiatives by identifying bottlenecks, proposing technical solutions, and actively contributing to the team's long-term engineering goals.",
-    ],
-  },
-];
+import { ROLES } from "../lib/content";
 
 export const Experience = () => {
   const sectionRef = useRef<HTMLElement>(null);

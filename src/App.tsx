@@ -1,7 +1,8 @@
+import { lazy, Suspense } from "react";
 import { Toaster } from "./components/ui/toaster";
 import { Toaster as Sonner } from "./components/ui/sonner";
 import { TooltipProvider } from "./components/ui/tooltip";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Outlet, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "./components/ThemeProvider";
 import { SmoothScrollProvider } from "./components/SmoothScrollProvider";
 import { ScrollProgress } from "./components/ScrollProgress";
@@ -13,23 +14,39 @@ import NotFound from "./pages/NotFound";
 // Plugins are registered as a side effect of importing this module
 import "./lib/gsap";
 
+const Room = lazy(() => import("./pages/Room"));
+
+const Shell = () => (
+  <SmoothScrollProvider>
+    <GrainOverlay />
+    <ScrollProgress />
+    <Cursor />
+    <Navigation />
+    <Outlet />
+  </SmoothScrollProvider>
+);
+
 const App = () => (
   <ThemeProvider>
     <TooltipProvider>
       <Toaster />
       <Sonner />
       <BrowserRouter>
-        <SmoothScrollProvider>
-          <GrainOverlay />
-          <ScrollProgress />
-          <Cursor />
-          <Navigation />
-          <Routes>
+        <Routes>
+          <Route
+            path="/room"
+            element={
+              <Suspense fallback={<div className="fixed inset-0 bg-[#0b0d0a]" />}>
+                <Room />
+              </Suspense>
+            }
+          />
+          <Route element={<Shell />}>
             <Route path="/" element={<Index />} />
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />
-          </Routes>
-        </SmoothScrollProvider>
+          </Route>
+        </Routes>
       </BrowserRouter>
     </TooltipProvider>
   </ThemeProvider>
