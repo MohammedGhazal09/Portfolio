@@ -1,20 +1,77 @@
-import { CanvasTexture, SRGBColorSpace } from "three";
+import { CanvasTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace, Vector2, type Texture, type WebGLRenderer } from "three";
 
-/** Canvas texture that lives on a screen in the room. */
-export const canvas = (w: number, h: number, flipY = false, alpha = false) => {
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  const t = new CanvasTexture(c);
+const printed = <T extends Texture>(t: T, flipY = false) => {
   t.colorSpace = SRGBColorSpace;
   t.anisotropy = 8;
   t.flipY = flipY;
-  return { c: c.getContext("2d", { alpha, willReadFrequently: true })!, t, w, h };
+  return t;
+};
+const context = (w: number, h: number, alpha: boolean) => {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  return c.getContext("2d", { alpha, willReadFrequently: true })!;
+};
+
+/** Canvas texture for things that are printed once. */
+export const canvas = (w: number, h: number, flipY = false, alpha = false) => {
+  const c = context(w, h, alpha);
+  return { c, t: printed(new CanvasTexture(c.canvas), flipY), w, h };
 };
 export type Ctx = CanvasRenderingContext2D;
 export type Screen = {
-  t: CanvasTexture;
+  /** the finished picture; another texture after every redraw */
+  readonly t: Texture;
   draw: (t: number) => void;
+  /** sends part of the drawing to the GPU, true once all of it is there and `t` has changed */
+  send: (gl: WebGLRenderer) => boolean;
+};
+
+const ROWS = 96;
+/** milliseconds a frame may spend on sending */
+const BUDGET = 2;
+const at = new Vector2();
+/**
+ * A canvas that keeps changing. Reading one back and uploading it whole costs 5 to 12 ms, so it goes in strips,
+ * as many as fit in a frame, to a texture nobody sees yet.
+ */
+export const liveCanvas = (w: number, h: number) => {
+  const c = context(w, h, false);
+  const pages = [0, 1].map(() => {
+    const t = printed(new DataTexture(null, w, h));
+    t.minFilter = LinearMipmapLinearFilter;
+    t.magFilter = LinearFilter;
+    t.generateMipmaps = true;
+    t.source.dataReady = false;
+    t.needsUpdate = true;
+    return t;
+  });
+  const strip = new DataTexture(null, w, ROWS);
+  let shown = 0;
+  let row = 0;
+  return {
+    c,
+    w,
+    h,
+    get t() {
+      return pages[shown];
+    },
+    send: (gl: WebGLRenderer) => {
+      const to = pages[1 - shown];
+      if (row === 0) gl.initTexture(to);
+      const until = performance.now() + BUDGET;
+      do {
+        strip.image = c.getImageData(0, row, w, Math.min(ROWS, h - row)) as unknown as typeof strip.image;
+        to.generateMipmaps = row + ROWS >= h;
+        gl.copyTextureToTexture(strip, to, null, at.set(0, row));
+        row += ROWS;
+      } while (row < h && performance.now() < until);
+      if (row < h) return false;
+      row = 0;
+      shown = 1 - shown;
+      return true;
+    },
+  };
 };
 
 export const F = "Inter, system-ui, sans-serif";

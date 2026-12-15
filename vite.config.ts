@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
+import { constants } from "zlib";
 import compression from "vite-plugin-compression";
 import { imagetools } from "vite-imagetools";
 
@@ -37,6 +38,9 @@ export default defineConfig(() => ({
     compression({
       algorithm: 'brotliCompress',
       ext: '.br',
+      filter: /\.(js|mjs|json|css|html|svg|glb|bin)$/i,
+      // 11, the default, spends a minute on the models for another 1%
+      compressionOptions: { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } },
     }),
   ],
   resolve: {

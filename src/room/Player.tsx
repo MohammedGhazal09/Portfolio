@@ -7,7 +7,7 @@ import { hear, step } from "./sound";
 import { SPOTS, spot, type SpotId } from "./spots";
 import { activate, get, grab, input, set, START_PITCH, START_YAW, toggleSound } from "./store";
 import { visitor } from "./visitor";
-import { applyNight, blocked, DOOR_BOX, EYE, floorAt, MAX_STEP, MOON, RADIUS, standNear, surfaceAt, U } from "./world";
+import { applyNight, DOOR_BOX, EYE, floorAt, MAX_STEP, MOON, RADIUS, slide, standNear, surfaceAt, U } from "./world";
 
 const DOOR_MID = new Vector3((DOOR_BOX[0] + DOOR_BOX[1]) / 2, EYE, -3.5);
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -130,8 +130,10 @@ export const Player = () => {
     const pm = (e: PointerEvent) => {
       const s = get();
       if (e.pointerType === "mouse") {
-        // Chrome on Windows now and then reports one huge jump while the pointer is locked
-        if (document.pointerLockElement === el && !s.open && Math.abs(e.movementX) + Math.abs(e.movementY) < 400) look(e.movementX, e.movementY, 0.0021);
+        if (document.pointerLockElement !== el || s.open) return;
+        // Chrome on Windows now and then reports one huge jump while the pointer is locked. One event holds everything since the last frame, so look at its parts
+        const parts = e.getCoalescedEvents?.() ?? [];
+        for (const c of parts.length ? parts : [e]) if (Math.abs(c.movementX) + Math.abs(c.movementY) < 400) look(c.movementX, c.movementY, 0.0021);
         return;
       }
       const t = touch.get(e.pointerId);
@@ -336,11 +338,20 @@ export const Player = () => {
       for (let i = 0; i < n; i++) {
         const open = s.door || inDoorway(k.pos.x, k.pos.z);
         const nx = k.pos.x + (k.vx * dt) / n;
-        if (!blocked(nx, k.pos.z, open)) k.pos.x = nx;
-        else k.vx = 0;
         const nz = k.pos.z + (k.vz * dt) / n;
-        if (!blocked(k.pos.x, nz, open)) k.pos.z = nz;
-        else k.vz = 0;
+        const to = slide(nx, nz, open);
+        if (!to) {
+          k.vx = k.vz = 0;
+          break;
+        }
+        // keep the speed along the wall, lose the part that goes into it
+        const px = to[0] - nx;
+        const pz = to[1] - nz;
+        const push = px * px + pz * pz;
+        const into = push > 1e-12 ? Math.min(0, (k.vx * px + k.vz * pz) / push) : 0;
+        k.vx -= into * px;
+        k.vz -= into * pz;
+        [k.pos.x, k.pos.z] = to;
       }
       k.pos.y += (floorAt(k.pos.x, k.pos.z) + EYE - k.pos.y) * (1 - Math.exp(-dt * 12));
 

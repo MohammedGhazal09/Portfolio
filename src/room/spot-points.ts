@@ -27,7 +27,7 @@ export const POINTS = {
   experience: { label: "Look at the frames", at: [-4.46, 1.49, -0.18], eye: [-2.5, 1.52, -0.18], ev: 1.5, reach: 3.2, wide: 0.16 },
   cv: { label: "Pick up the CV", at: [2.18, 0.38, -2.335], eye: [1.72, 1.24, -1.62], reach: 2.7 },
   contact: { label: "Use the intercom", at: [0.36, 1.48, 3.47], eye: [0.36, 1.5, 2.84], ev: 1.6, reach: 2.7 },
-  lamp: { label: "Pull the lamp", at: [-3.5, 1.5, -2.5], reach: 2.7 },
+  lamp: { label: "Pull the lamp", at: [-3.76, 1.44, -2.35], reach: 2.7 },
   door: { label: "Slide the door", at: [1.3, 1.15, -3.48], reach: 3.2, wide: 0.16 },
   record: { label: "Play the record", at: [-4.22, 0.84, -0.38], reach: 2.7 },
   ukulele: { label: "Strum the ukulele", at: [2.55, 1.46, 3.4], reach: 2.7, wide: 0.1 },

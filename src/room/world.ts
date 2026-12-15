@@ -8,7 +8,7 @@ export const GROUND = -0.46;
 export const SUN = new Vector3(-0.55, 0.43, -0.72).normalize();
 export const MOON = new Vector3(0.5, 0.62, -0.55).normalize();
 
-/** Axis-aligned obstacles: [minX, maxX, minZ, maxZ]. Proven by scripts/verify-walk.py. */
+/** Axis-aligned obstacles: [minX, maxX, minZ, maxZ]. Proven by scripts/verify-walk.mjs. */
 export type Box = readonly [number, number, number, number];
 export const DOOR_BOX: Box = [0.1, 1.6, -3.6, -3.4];
 export const BOXES: readonly Box[] = [
@@ -59,12 +59,35 @@ export const BOXES: readonly Box[] = [
 export const LIMIT: Box = [-26, 26, -46, 3.8];
 export const LIMIT_SIDES = -3.6; // beyond the house front, only the meadow side is open
 
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+const CLOSED: readonly Box[] = [...BOXES, DOOR_BOX];
+
+/** A visitor is a disc of RADIUS. */
 export const blocked = (x: number, z: number, doorOpen: boolean) => {
-  const r = RADIUS;
   if (x < LIMIT[0] || x > LIMIT[1] || z < LIMIT[2] || z > LIMIT[3]) return true;
   if (z > LIMIT_SIDES && (x < -4.8 || x > 4.8)) return true;
-  const hit = (b: Box) => x > b[0] - r && x < b[1] + r && z > b[2] - r && z < b[3] + r;
-  return (!doorOpen && hit(DOOR_BOX)) || BOXES.some(hit);
+  return (doorOpen ? BOXES : CLOSED).some((b) => Math.hypot(x - clamp(x, b[0], b[1]), z - clamp(z, b[2], b[3])) < RADIUS);
+};
+
+/** Where a step to (x, z) ends: pushed out of whatever it touches, so one slides along walls and round corners. Null when there is no room. */
+export const slide = (x: number, z: number, doorOpen: boolean): [number, number] | null => {
+  for (let i = 0; i < 4; i++) {
+    x = clamp(x, LIMIT[0], LIMIT[1]);
+    z = clamp(z, LIMIT[2], Math.abs(x) > 4.8 ? LIMIT_SIDES : LIMIT[3]);
+    let touched = false;
+    for (const b of doorOpen ? BOXES : CLOSED) {
+      const cx = clamp(x, b[0], b[1]);
+      const cz = clamp(z, b[2], b[3]);
+      const d = Math.hypot(x - cx, z - cz);
+      if (d >= RADIUS || d === 0) continue;
+      // a hair further than needed, so rounding cannot leave it inside
+      x = cx + ((x - cx) / d) * (RADIUS + 1e-6);
+      z = cz + ((z - cz) / d) * (RADIUS + 1e-6);
+      touched = true;
+    }
+    if (!touched) break;
+  }
+  return blocked(x, z, doorOpen) ? null : [x, z];
 };
 
 /** Closest standing place to a point, so leaving a close-up never strands the visitor inside furniture. */
@@ -78,7 +101,7 @@ export const standNear = (x: number, z: number): [number, number] => {
   throw new Error("nowhere to stand");
 };
 
-/** Longest move applied between collision checks. Must stay below the thinnest obstacle + 2 * RADIUS. */
+/** Longest move applied between collision checks. Must stay below RADIUS, so a step never reaches the middle of an obstacle. */
 export const MAX_STEP = 0.1;
 
 const smooth = (a: number, b: number, v: number) => {
@@ -193,7 +216,12 @@ export const U = {
   uFog: { value: new Color() },
   uFogSun: { value: new Color() },
   uSun: { value: SUN.clone() },
+  /** where the sun stands in the sky: it sets and rises, while the baked light keeps the afternoon's `uSun` */
+  uSunSky: { value: SUN.clone() },
   uMoon: { value: MOON.clone() },
+  /** clouds: the side the light reaches, and the other */
+  uCloud: { value: new Color() },
+  uShade: { value: new Color() },
   uCam: { value: new Vector3() },
   uExposure: { value: 1 },
   /** 0 is black: the picture fades in from it */
@@ -216,23 +244,33 @@ export const U = {
 };
 
 const ss = smooth;
-const mix3 = (out: Color, d: number[], k: number[], n: number[], wd: number, wk: number, wn: number) =>
-  out.setRGB(d[0] * wd + k[0] * wk + n[0] * wn, d[1] * wd + k[1] * wk + n[1] * wn, d[2] * wd + k[2] * wk + n[2] * wn);
+const SUN_UP = Math.asin(SUN.y);
+const SUN_AT = Math.atan2(SUN.z, SUN.x);
+/** The hours every light passes through, and its colour at each. The fog ones follow the horizon that art/sky.py prints. */
+const HOURS = [0, 0.25, 0.5, 0.62, 0.8, 1];
+type Rgb = [number, number, number];
+const LIGHT: [Color, Rgb[]][] = [
+  [U.uDayTint.value, [[1, 1, 1], [0.84, 0.68, 0.6], [0.62, 0.3, 0.2], [0.36, 0.16, 0.13], [0.07, 0.04, 0.05], [0, 0, 0]]],
+  [U.uSunCol.value, [[4.6, 3.5, 2.25], [3.9, 2.4, 1.25], [2.5, 0.85, 0.3], [0.85, 0.27, 0.15], [0.1, 0.1, 0.16], [0.1, 0.14, 0.22]]],
+  [U.uAmb.value, [[0.95, 1.12, 1.35], [0.72, 0.8, 1.02], [0.36, 0.28, 0.46], [0.22, 0.18, 0.33], [0.06, 0.075, 0.15], [0.035, 0.06, 0.115]]],
+  [U.uFog.value, [[0.62, 0.8, 1.05], [0.6, 0.72, 0.9], [0.5, 0.32, 0.3], [0.26, 0.12, 0.13], [0.022, 0.018, 0.038], [0.012, 0.022, 0.05]]],
+  [U.uFogSun.value, [[1.3, 1.15, 0.95], [1.5, 1.15, 0.75], [1.9, 0.75, 0.2], [1.1, 0.36, 0.07], [0.3, 0.1, 0.05], [0.02, 0.03, 0.06]]],
+  [U.uCloud.value, [[2.3, 2.15, 1.95], [2.3, 1.7, 1.15], [2.1, 0.72, 0.34], [1.0, 0.27, 0.2], [0.06, 0.035, 0.055], [0.03, 0.042, 0.07]]],
+  [U.uShade.value, [[0.4, 0.52, 0.74], [0.36, 0.41, 0.6], [0.24, 0.18, 0.28], [0.11, 0.08, 0.15], [0.01, 0.011, 0.024], [0.005, 0.009, 0.018]]],
+];
 
 /** While the picture is still black everything is drawn once, so no shader compiles in the middle of a walk. */
 export const warming = () => U.uFade.value < 0.1;
 
 /** Drives every light colour from one number: 0 = afternoon, 0.5 = sunset, 1 = night. */
 export const applyNight = (n: number) => {
-  const wd = 1 - ss(0, 0.5, n);
-  const wn = ss(0.45, 1, n);
-  const wk = Math.max(0, 1 - wd - wn);
   U.uNight.value = n;
-  mix3(U.uDayTint.value, [1, 1, 1], [0.62, 0.3, 0.2], [0, 0, 0], wd, wk, wn);
   U.uLamp.value = ss(0.34, 0.62, n);
-  mix3(U.uSunCol.value, [4.6, 3.5, 2.25], [2.5, 0.85, 0.30], [0.10, 0.14, 0.22], wd, wk, wn);
-  mix3(U.uAmb.value, [0.95, 1.12, 1.35], [0.36, 0.28, 0.46], [0.035, 0.06, 0.115], wd, wk, wn);
-  mix3(U.uFog.value, [0.62, 0.76, 0.95], [0.34, 0.21, 0.29], [0.012, 0.022, 0.05], wd, wk, wn);
-  mix3(U.uFogSun.value, [1.5, 1.25, 0.9], [1.7, 0.7, 0.28], [0.02, 0.03, 0.06], wd, wk, wn);
-  return { wd, wk, wn };
+  let i = 0;
+  while (i < HOURS.length - 2 && n > HOURS[i + 1]) i++;
+  const f = (n - HOURS[i]) / (HOURS[i + 1] - HOURS[i]);
+  for (const [out, at] of LIGHT) out.setRGB(at[i][0] + (at[i + 1][0] - at[i][0]) * f, at[i][1] + (at[i + 1][1] - at[i][1]) * f, at[i][2] + (at[i + 1][2] - at[i][2]) * f);
+  // keep in step with sun_height() in art/sky.py
+  const el = SUN_UP + (0.15 - SUN_UP) * ss(0, 0.5, n) - 0.245 * ss(0.46, 1, n);
+  U.uSunSky.value.set(Math.cos(el) * Math.cos(SUN_AT), Math.sin(el), Math.cos(el) * Math.sin(SUN_AT));
 };

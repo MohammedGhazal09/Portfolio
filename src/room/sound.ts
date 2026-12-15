@@ -48,10 +48,14 @@ let rig: Rig | null = null;
 
 const volume = () => (get().sound && !document.hidden ? 1 : 0);
 
+let ctx: AudioContext | null = null;
+/** Opening the sound device holds the page, so it happens under the loading cover. It stays silent until `startSound`. */
+export const openSound = () => (ctx ??= new AudioContext());
+
 /** Call from a click: browsers only let sound start from one. */
 export const startSound = () => {
   if (rig) return;
-  const ctx = new AudioContext();
+  const ctx = openSound();
   const master = new GainNode(ctx, { gain: 0 });
   const walls = new BiquadFilterNode(ctx, { type: "lowpass", frequency: 600, Q: 0.3 });
   const level = new GainNode(ctx, { gain: 0.3 });
@@ -100,7 +104,6 @@ export const startSound = () => {
   r.off = () => {
     unsub();
     document.removeEventListener("visibilitychange", hidden);
-    void ctx.close();
   };
   fade(0.8);
 };
@@ -108,6 +111,8 @@ export const startSound = () => {
 export const stopSound = () => {
   rig?.off();
   rig = null;
+  void ctx?.close();
+  ctx = null;
 };
 
 const fire = (name: string, gain: number, rate = 1, offset = 0, dur?: number, pan = 0, wait = 0) => {

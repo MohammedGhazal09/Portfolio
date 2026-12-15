@@ -10,6 +10,7 @@ const port = Number(process.env.PORT) || 4173;
 const contentTypes = {
   ".br": "application/octet-stream",
   ".css": "text/css; charset=utf-8",
+  ".glb": "model/gltf-binary",
   ".gz": "application/gzip",
   ".html": "text/html; charset=utf-8",
   ".ico": "image/x-icon",
@@ -31,13 +32,18 @@ function resolveStaticPath(urlPath) {
   return requestedPath;
 }
 
-function sendFile(filePath, response) {
+function sendFile(filePath, request, response) {
   const extension = extname(filePath);
+  // the build leaves compressed copies next to the files that shrink
+  const accepted = String(request.headers["accept-encoding"]);
+  const encoding = [["br", ".br"], ["gzip", ".gz"]].find(([name, suffix]) => accepted.includes(name) && existsSync(filePath + suffix));
   response.writeHead(200, {
     "Content-Type": contentTypes[extension] ?? "application/octet-stream",
     "Cache-Control": extension === ".html" ? "no-cache" : "public, max-age=31536000, immutable",
+    Vary: "Accept-Encoding",
+    ...(encoding && { "Content-Encoding": encoding[0] }),
   });
-  createReadStream(filePath).pipe(response);
+  createReadStream(encoding ? filePath + encoding[1] : filePath).pipe(response);
 }
 
 const server = createServer((request, response) => {
@@ -63,7 +69,7 @@ const server = createServer((request, response) => {
     return;
   }
 
-  sendFile(filePath, response);
+  sendFile(filePath, request, response);
 });
 
 server.listen(port, "0.0.0.0", () => {

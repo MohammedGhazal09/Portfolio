@@ -1,10 +1,11 @@
 """Turns the raw bake (.cache) into the small files the site ships (src/room/assets). Run after bake.py with plain CPython."""
-import os, sys, subprocess, shutil
+import os, sys, subprocess
 import bpy
 import numpy as np
 from PIL import Image
+sys.path.insert(0, os.path.dirname(__file__))
+import light
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..")); C = f"{ROOT}/.cache"; OUT = f"{ROOT}/src/room/assets"
-RANGE = {"day": 4.0, "night": 1.5}
 
 def denoise(a):
     """Intel OIDN through Blender's compositor, in log space so dark night texels are treated like bright ones"""
@@ -25,7 +26,7 @@ def denoise(a):
     print("denoise", a.shape, "mean", a.mean(), "->", b.mean(), "max abs", np.abs(a - b).max(), flush=True)
     return np.clip(b, 0, None)
 
-def save(a, path, q): Image.fromarray((np.clip(a, 0, 1) * 255 + .5).astype(np.uint8)).save(path, quality=q, method=6, exact=True); print(path, os.path.getsize(path) // 1024, "KB", flush=True)
+def save(a, path, **k): Image.fromarray((np.clip(a, 0, 1) * 255 + .5).astype(np.uint8)).save(path, method=6, exact=True, **k); print(path, os.path.getsize(path) // 1024, "KB", flush=True)
 
 def bleed(a, mask, n):
     """grow covered pixels outwards so filtering and mip levels never pull in black"""
@@ -38,37 +39,23 @@ def bleed(a, mask, n):
     return a
 
 def lightmaps(keys=("lm1", "lm2", "ground")):
+    """the atlases go to .cache/lm as lossless png, which pack_models.mjs encodes with the half-size copies"""
+    os.makedirs(f"{C}/lm", exist_ok=True)
     for k in keys:
-        raw = {m: np.load(f"{C}/bake_{k}_{m}.npy") for m in RANGE}
+        raw = {m: np.load(f"{C}/bake_{k}_{m}.npy") for m in light.RANGE}
         mask = np.maximum(raw["day"], raw["night"]).max(2) > 1e-7
         for mode, a in raw.items():
-            b = denoise(bleed(a, mask, 12) if k != "ground" else a)
-            save(np.cbrt(np.clip(b / RANGE[mode], 0, 1)), f"{OUT}/{k}_{mode}.webp", 94 if k == "ground" else 99)
+            b = light.encode(denoise(bleed(a, mask, 12) if k != "ground" else a), mode)
+            if k == "ground": save(b, f"{OUT}/{k}_{mode}.webp", quality=94)
+            else: save(b, f"{C}/lm/{k}_{mode}.png")
+    if set(keys) - {"ground"}: subprocess.run(["node", f"{ROOT}/art/pack_models.mjs", "light"], check=True)
 
 def foliage():
     g = Image.open(next(p for p in (f"{C}/src/tex/leafy_grass/{f}" for f in os.listdir(f"{C}/src/tex/leafy_grass")) if "diff" in p)).convert("RGB").resize((1024, 1024), Image.LANCZOS)
     g.save(f"{OUT}/grass.webp", quality=80, method=6)
-    cols = []
-    for k in range(4):
-        im = bpy.data.images.load(f"{C}/imp_{k}.exr"); w, h = im.size; b = np.empty(w * h * 4, np.float32); im.pixels.foreach_get(b); b = b.reshape(h, w, 4)[::-1]
-        a = np.clip(b[..., 3:], 0, 1); rgb = np.where(a > 1e-3, b[..., :3] / np.maximum(a, 1e-3), 0)
-        rgb = bleed(rgb, a[..., 0] >= .25, 24)
-        x = np.concatenate([np.sqrt(np.clip(rgb / 2.3, 0, 1)), a], 2)
-        cols.append(np.asarray(Image.fromarray((x * 255 + .5).astype(np.uint8), "RGBA").resize((512, 512), Image.LANCZOS)))
-    Image.fromarray(np.concatenate(cols, 1), "RGBA").save(f"{OUT}/trees.webp", quality=88, method=6, exact=True); print("trees", os.path.getsize(f"{OUT}/trees.webp") // 1024, "KB")
-
-# roughness maps and small props never fill the screen
-SMALL = "{*_arm_*,*_rough_*,occlusion*,*paper*,Camera_*,chess_*,pachira_*,potted_plant_*,tea_set_*,brass_*,ceramic_*,wicker_*,wooden_bowl_*,book_*,modern_ceiling_*,outdoor_*_nor_*,side_table_*_nor_*,stone_fire_pit_nor_*}"
 
 def models():
-    npx = shutil.which("npx")
-    def gt(*a): subprocess.run([npx, "gltf-transform", *a], check=True, cwd=ROOT, stdout=subprocess.DEVNULL)
-    for n, size in (("room", 1024), ("tree", 1024)):
-        src, t = f"{C}/out/{n}.glb", f"{C}/out/_{n}.glb"
-        gt("dedup", src, t); gt("resize", t, t, "--width", str(size), "--height", str(size), "--pattern", "!(herringbone*)")  # the floor fills half the screen and keeps 2k
-        gt("resize", t, t, "--width", "512", "--height", "512", "--pattern", SMALL)
-        gt("webp", t, t, "--quality", "82"); gt("weld", t, t)
-        gt("meshopt", t, f"{OUT}/{n}.glb", "--level", "medium", "--quantize-position", "16", "--quantize-texcoord", "16", "--quantize-normal", "10", "--quantize-color", "8")
-        print(n, os.path.getsize(f"{OUT}/{n}.glb") / 1e6, "MB", flush=True)
+    """room and tree, each also as a lite file for phones"""
+    subprocess.run(["node", f"{ROOT}/art/pack_models.mjs", "room", "tree"], check=True)
 
 for f in sys.argv[1:] or ("lightmaps", "foliage", "models"): globals()[f]()

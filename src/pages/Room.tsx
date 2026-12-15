@@ -2,25 +2,25 @@ import { PerformanceMonitor, useProgress } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import { ArrowUpRight, DoorOpen, Download, Github, Moon, Package, Sun, Volume2, VolumeX, X } from "lucide-react";
 import { useTheme } from "next-themes";
-import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { HalfFloatType, NoToneMapping, WebGLRenderTarget } from "three";
 import { CHANNELS, CV, ROLES } from "../lib/content";
 import { Fire, Pool, Sunbeams, Underfloor } from "../room/Atmosphere";
 import { Life } from "../room/Life";
 import { Markers } from "../room/Markers";
-import { Meadow } from "../room/Meadow";
+import { Outdoors } from "../room/Outdoors";
 import { Player } from "../room/Player";
 import { Post } from "../room/Post";
-import { initialQuality, lower } from "../room/quality";
+import { density, initialQuality, lower, type Quality } from "../room/quality";
 import { Resume } from "../room/Resume";
 import { RoomModel } from "../room/RoomModel";
-import { Sky } from "../room/Sky";
 import { START } from "../room/spot-points";
-import { startSound, stopSound } from "../room/sound";
+import { openSound, startSound, stopSound } from "../room/sound";
 import { NAV, spot, type SpotId } from "../room/spots";
 import { activate, grab, reset, set, TOTAL, toggleSound, useRoom } from "../room/store";
 import { watch } from "../room/visitor";
+import { U } from "../room/world";
 
 const hasWebGL2 = () => !!document.createElement("canvas").getContext("webgl2");
 const glass = "bg-black/35 backdrop-blur-xl border border-white/15 text-white";
@@ -172,10 +172,17 @@ const Body = ({ id }: { id: SpotId }) => {
 
 const Panel = ({ id }: { id: SpotId }) => {
   const ref = useRef<HTMLElement>(null);
+  const held = useRef(false);
   useEffect(() => {
+    held.current ||= !!document.pointerLockElement;
     document.exitPointerLock?.();
     ref.current?.focus({ preventScroll: true });
   }, [id]);
+  // whoever was looking around with the mouse goes on doing so
+  useEffect(() => {
+    const canvas = document.querySelector("canvas")!;
+    return () => void (held.current && canvas.isConnected && grab(canvas)); // not when the panel closes because the visitor left the room
+  }, []);
   return (
     <aside
       ref={ref}
@@ -193,8 +200,29 @@ const Panel = ({ id }: { id: SpotId }) => {
   );
 };
 
+/** The projects at the bottom. Its list must not clip on wide screens: a pill cut by the round ends needs a GPU program of its own. */
+const Bar = ({ open, className = "" }: { open: SpotId | SpotId[] | null; className?: string }) => (
+  <ul className={`flex max-w-full gap-1 overflow-x-auto rounded-full p-1.5 [scrollbar-width:none] lg:overflow-visible ${glass} ${className}`}>
+    {NAV.map((n) => {
+      const on = Array.isArray(open) ? open.includes(n.id) : open === n.id;
+      return (
+        <li key={n.id}>
+          <button
+            onClick={() => activate(n.id)}
+            aria-current={on}
+            className={`whitespace-nowrap rounded-full px-4 py-2 text-sm transition-colors ${focus} ${on ? "bg-white text-neutral-900" : "text-white/85 hover:bg-white/15"}`}
+          >
+            {n.text}
+          </button>
+        </li>
+      );
+    })}
+  </ul>
+);
+
 const Hud = () => {
   const entered = useRoom((s) => s.entered);
+  const locked = useRoom((s) => s.locked);
   const hover = useRoom((s) => s.hover);
   const open = useRoom((s) => s.open);
   const night = useRoom((s) => s.night);
@@ -208,6 +236,7 @@ const Hud = () => {
   const found = useRoom((s) => s.found.length);
   const { setTheme } = useTheme();
   const first = useRef(true);
+  const last = useRef("");
   const coarse = matchMedia("(pointer: coarse)").matches;
   useEffect(() => {
     // the lamp is the site's theme switch too, but only once someone uses it
@@ -224,6 +253,7 @@ const Hud = () => {
     fire: fire || night ? "Feed the fire" : "Light the fire",
   };
   const label = hover && (says[hover] ?? spot(hover).label);
+  if (label) last.current = label; // the hint keeps its words while it fades
   return (
     <div className="room-hud">
       <div aria-hidden className={`room-scope pointer-events-none absolute inset-0 transition-opacity duration-500 ${scope ? "opacity-100 delay-500" : "opacity-0"}`} />
@@ -238,24 +268,15 @@ const Hud = () => {
           <div className={`rounded-full border border-white/80 transition-all duration-300 ${hover ? "h-7 w-7 bg-white/10" : "h-1.5 w-1.5 bg-white/80"}`} />
           <div className={`absolute left-1/2 top-12 -translate-x-1/2 whitespace-nowrap rounded-full px-4 py-2 text-sm transition-opacity duration-300 ${glass} ${label ? "opacity-100" : "opacity-0"}`}>
             <kbd className="mr-2 rounded bg-white/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-neutral-900">{coarse ? "Tap" : "E"}</kbd>
-            {label}
+            {last.current}
           </div>
         </div>
       )}
+      {!locked && !scope && !open && !coarse && (
+        <p className={`pointer-events-none absolute bottom-24 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-4 py-2 text-sm ${glass}`}>Click to look around</p>
+      )}
       <nav aria-label="Room" className="absolute inset-x-0 bottom-5 flex justify-center px-3">
-        <ul className={`flex max-w-full gap-1 overflow-x-auto rounded-full p-1.5 [scrollbar-width:none] ${glass}`}>
-          {NAV.map((n) => (
-            <li key={n.id}>
-              <button
-                onClick={() => activate(n.id)}
-                aria-current={open === n.id}
-                className={`whitespace-nowrap rounded-full px-4 py-2 text-sm transition-colors ${focus} ${open === n.id ? "bg-white text-neutral-900" : "text-white/85 hover:bg-white/15"}`}
-              >
-                {n.text}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <Bar open={open} />
       </nav>
       <div className="absolute right-4 top-4 flex gap-2 md:right-6 md:top-5">
         <button onClick={toggleSound} aria-label={sound ? "Turn sound off" : "Turn sound on"} className={`rounded-full p-3 ${glass} hover:bg-black/50 ${focus}`}>
@@ -286,7 +307,9 @@ const Hud = () => {
 
 const Title = ({ ready }: { ready: boolean }) => {
   const entered = useRoom((s) => s.entered);
-  const { progress } = useProgress();
+  // it counts files and starts again whenever it runs dry; the last tenth is for the shaders
+  const best = useRef(0);
+  const progress = (best.current = Math.max(best.current, useProgress((s) => s.progress) * 0.9));
   const [gone, setGone] = useState(false);
   const coarse = matchMedia("(pointer: coarse)").matches;
   if (gone) return null;
@@ -295,16 +318,17 @@ const Title = ({ ready }: { ready: boolean }) => {
       className={`absolute inset-0 flex flex-col justify-end bg-[radial-gradient(110%_100%_at_0%_100%,rgba(0,0,0,.78),rgba(0,0,0,.3)_42%,transparent_68%)] p-6 text-white transition-opacity duration-1000 md:p-14 ${entered ? "pointer-events-none opacity-0" : ""}`}
       onTransitionEnd={(e) => entered && e.target === e.currentTarget && setGone(true)}
     >
-      {/* painted once under the cover: the first panel to open would otherwise wait for the browser's own shaders */}
-      <div aria-hidden {...{ inert: "" }} className="pointer-events-none absolute inset-0 -z-20 overflow-hidden opacity-[0.02]">
+      <div aria-hidden className={`absolute inset-0 -z-10 bg-[#0b0d0a] transition-opacity duration-[1600ms] ${ready ? "opacity-0" : ""}`} />
+      {/* painted once while the house loads, too faint to see: the first panel to open would otherwise wait for the browser's own shaders */}
+      <div aria-hidden {...{ inert: "" }} className="pointer-events-none absolute inset-0 -z-10 overflow-hidden opacity-[0.02]">
         <div className={`absolute right-6 top-20 w-[27rem] rounded-3xl p-7 shadow-2xl ${glass}`}>
           <Body id="chatify" />
         </div>
         <div className={`absolute right-[30rem] top-20 w-[27rem] rounded-3xl p-7 shadow-2xl ${glass}`}>
           <Body id="clutch" />
         </div>
+        <Bar open={[NAV[0].id, NAV[NAV.length - 1].id]} className="absolute bottom-5 left-1/2 w-max -translate-x-1/2" />
       </div>
-      <div aria-hidden className={`absolute inset-0 -z-10 bg-[#0b0d0a] transition-opacity duration-[1600ms] ${ready ? "opacity-0" : ""}`} />
       <h1 className="font-display text-[clamp(2.8rem,9vw,8rem)] font-bold leading-[0.92] tracking-[-0.045em]">
         Mohammed
         <br />
@@ -323,7 +347,7 @@ const Title = ({ ready }: { ready: boolean }) => {
           className={`relative overflow-hidden rounded-full bg-white px-8 py-4 font-medium text-neutral-900 transition-opacity disabled:opacity-70 ${focus}`}
         >
           <span aria-hidden className="absolute inset-y-0 left-0 bg-neutral-900/15 transition-[width] duration-300" style={{ width: ready ? 0 : `${progress}%` }} />
-          <span className="relative">{ready ? "Step inside" : `Opening the house ${Math.round(progress)}%`}</span>
+          <span className="relative">{ready ? "Step inside" : progress < 89 ? `Opening the house ${Math.round(progress)}%` : "Lighting the house"}</span>
         </button>
         <Link to="/work" className={`rounded-full border border-white/30 px-7 py-4 hover:bg-white/10 ${focus}`}>
           Skip to work
@@ -334,9 +358,16 @@ const Title = ({ ready }: { ready: boolean }) => {
   );
 };
 
-/** Links every shader on the driver's own threads before the first frame: one by one they hold the page for seconds. */
-const Compile = ({ onReady }: { onReady: () => void }) => {
-  const { gl, scene, camera } = useThree();
+/** longest the title picture may take, in milliseconds: the rest of a 60th of a second is for everything else on the page */
+const ENOUGH = 14;
+
+/**
+ * Gets the house ready under the loading cover: links every shader on the driver's own threads (one by one they hold the page
+ * for seconds), draws everything once, then times a few frames and lowers the quality until the machine keeps up.
+ */
+const Compile = ({ q, onSlow, onReady }: { q: Quality; onSlow: (by: number) => void; onReady: () => void }) => {
+  const { gl, scene, camera, advance } = useThree();
+  const [linked, setLinked] = useState(false);
   useEffect(() => {
     // the same kind of target the composer draws to, or every program would be built twice
     const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
@@ -344,14 +375,36 @@ const Compile = ({ onReady }: { onReady: () => void }) => {
     const todo = gl.compile(scene, camera);
     gl.setRenderTarget(null);
     target.dispose();
+    openSound(); // takes the browser up to a second or two: better while the driver is busy than in the middle of "Step inside"
     const id = setInterval(() => {
       for (const m of todo) if ((gl.properties.get(m) as { currentProgram: { isReady: () => boolean } }).currentProgram.isReady()) todo.delete(m);
       if (todo.size) return;
       clearInterval(id);
-      onReady();
+      setLinked(true);
     }, 30);
     return () => clearInterval(id);
-  }, [gl, scene, camera, onReady]);
+  }, [gl, scene, camera]);
+  useEffect(() => {
+    if (!linked) return;
+    const id = setTimeout(() => {
+      const ctx = gl.getContext();
+      const frame = () => {
+        const t = performance.now();
+        advance(0);
+        ctx.readPixels(0, 0, 1, 1, ctx.RGBA, ctx.UNSIGNED_BYTE, new Uint8Array(4)); // waits for the card to finish
+        return performance.now() - t;
+      };
+      U.uFade.value = 0;
+      frame();
+      frame();
+      U.uFade.value = 1;
+      const ms = Array.from({ length: 9 }, frame).sort((a, b) => a - b)[4];
+      U.uFade.value = 0.1;
+      if (capture || ms < ENOUGH || lower(q) === q) onReady();
+      else onSlow(ms > ENOUGH * 3 ? 3 : ms > ENOUGH * 1.8 ? 2 : 1);
+    }, 60);
+    return () => clearTimeout(id);
+  }, [linked, q, gl, advance, onSlow, onReady]);
   return null;
 };
 
@@ -360,46 +413,58 @@ const params = new URLSearchParams(location.search);
 const capture = import.meta.env.DEV && params.has("capture");
 
 const Room = () => {
-  const [q, setQ] = useState(initialQuality);
+  // `born` is the quality the scene was built for: under the cover it is built again for a lower one, in mid-walk it is only thinned out
+  const [{ q, k, born }, setLoad] = useState(() => {
+    const first = initialQuality();
+    return { q: first, k: 1, born: first };
+  });
   const [ready, setReady] = useState(false);
+  const [gl2] = useState(hasWebGL2);
+  const onSlow = useCallback((by: number) => setLoad((l) => ({ q: lower(l.q, by), k: 1, born: lower(l.q, by) })), []);
+  // fewer pixels first: that costs nothing but sharpness
+  const onDecline = useCallback(() => setLoad((l) => (l.k > 0.75 ? { ...l, k: l.k * 0.85 } : lower(l.q) === l.q ? l : { ...l, q: lower(l.q), k: Math.min(0.85, density(l.q, l.k) / density(lower(l.q), 1)) })), []);
   const onReady = useCallback(() => setReady(true), []);
+  const [, resized] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     document.documentElement.classList.add("room-open");
     const unwatch = watch();
+    addEventListener("resize", resized); // a larger window may need fewer pixels per point
     return () => {
       unwatch();
+      removeEventListener("resize", resized);
       document.documentElement.classList.remove("room-open");
       stopSound();
       reset();
     };
   }, []);
-  if (!hasWebGL2()) return <Navigate to="/work" replace />;
+  if (!gl2) return <Navigate to="/work" replace />;
   return (
     <main data-ready={ready || undefined} className="fixed inset-0 isolate touch-none select-none overflow-hidden bg-[#0b0d0a] font-body">
       <Canvas
         flat
-        dpr={capture ? Number(params.get("dpr") ?? 1) : Math.min(q.dpr, Math.max(devicePixelRatio, q.over))}
+        dpr={capture ? Number(params.get("dpr") ?? 1) : density(q, k)}
         frameloop={capture || !ready ? "never" : "always"}
         gl={{ antialias: false, stencil: false, powerPreference: "high-performance", toneMapping: NoToneMapping }}
         camera={{ fov: 62, near: 0.05, far: 5000, position: START }}
         aria-label="A first-person room overlooking a meadow"
         onCreated={(s) => capture && Object.assign(window, { __room: s })}
       >
-        {!capture && <PerformanceMonitor bounds={() => [44, 90]} flipflops={2} onDecline={() => setQ(lower)} />}
+        {!capture && <PerformanceMonitor bounds={() => [48, Infinity]} onDecline={onDecline} />}
         <Suspense fallback={null}>
           <Player />
-          <Sky />
-          <Meadow q={q} />
-          <RoomModel q={q} />
-          <Pool />
-          <Underfloor />
-          <Sunbeams />
-          <Fire />
-          <Life />
-          <Resume />
-          <Markers />
-          <Post q={q} />
-          <Compile onReady={onReady} />
+          <Fragment key={JSON.stringify(born)}>
+            <Outdoors q={q} />
+            <RoomModel q={q} />
+            <Pool q={q} />
+            <Underfloor />
+            <Sunbeams q={q} />
+            <Fire q={q} />
+            <Life />
+            <Resume />
+            <Markers />
+            <Post q={q} />
+            <Compile q={born} onSlow={onSlow} onReady={onReady} />
+          </Fragment>
         </Suspense>
       </Canvas>
       <Title ready={ready} />

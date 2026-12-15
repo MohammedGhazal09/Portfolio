@@ -5,6 +5,13 @@ from mathutils import Vector
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".cache"))
 SUN = Vector((-0.55, 0.72, 0.43)).normalized()
+RANGE = {"day": 4.0, "night": 1.5}
+
+def encode(a, mode):
+    """stored = cbrt(radiosity / RANGE). Past .6 of the range light rolls off by its brightest channel: clipping each channel turns warm lamp light grey-green"""
+    R = RANGE[mode]; k = .6 * R; m = a.max(-1, keepdims=True)
+    a = a * np.where(m > k, (k + (R - k) * -np.expm1(-(m - k) / (R - k))) / np.maximum(m, 1e-9), 1)
+    return np.cbrt(np.clip(a / R, 0, 1))
 
 def cycles(samples, denoise=True):
     s = bpy.context.scene; s.render.engine = "CYCLES"
@@ -53,7 +60,7 @@ def setup(mode):
         warm = (1, .62, .30); warm2 = (1, .70, .42)
         _light("POINT", (-1.62, -3.10, 1.37), 24, warm, .075)      # bedside globe
         _light("POINT", (2.75, 1.9, 2.09), 62, warm, .12)          # lounge globe
-        _light("SPOT", (-3.30, 2.30, 1.30), 26, warm2, .03, (math.radians(18), math.radians(8), 0), angle=math.radians(105))  # desk lamp
+        _light("SPOT", tuple(s["desk_lamp"]), 26, warm2, .01, rot=Vector(s["desk_lamp_aim"]).to_track_quat("-Z", "Y").to_euler(), angle=s["desk_lamp_cone"])  # desk lamp: placed, aimed and coned by its bulb and shade (art/build_room.py)
         for z in (.48, .90, 1.32, 1.76, 2.20): _light("AREA", (4.17, -1.47, z - .004), 5.5, warm, .02, (0, 0, 0), sy=3.6)  # shelf strips
         _light("SPOT", (3.92, .92, 2.75), 60, warm2, .03, (0, 0, 0), angle=math.radians(34))  # sneaker spot
         for y in (-.62, .18, .98): _light("SPOT", (-4.05, y, 2.7), 22, warm2, .02, (0, math.radians(17), 0), angle=math.radians(46))  # art

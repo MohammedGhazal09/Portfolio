@@ -1,141 +1,157 @@
 import { useTexture } from "@react-three/drei";
+import { useLoader } from "@react-three/fiber";
 import { useMemo } from "react";
-import { LinearFilter, NoColorSpace, RepeatWrapping, type Texture } from "three";
+import { Data3DTexture, FileLoader, HalfFloatType, LinearFilter, MirroredRepeatWrapping, NoColorSpace, RepeatWrapping, type Texture, type Wrapping } from "three";
 import { file } from "./files";
-import { SUN, U } from "./world";
+import { U } from "./world";
 
-/** Sky radiance for any direction. Shared by the dome and the pool, where MIRROR leaves out what ripples hide (it quarters the compile time). */
+/** Cells of sky_air.bin: away from the sun (two more columns hold the glare), height, night. See `air()` in art/sky.py. */
+const AIR = [34, 48, 25] as const;
+
+/**
+ * Sky radiance for any direction: computed air, two sheets of photographed cloud, the galaxy and the moon. The stars are points (Sky.tsx).
+ * Shared by the dome and the pool, where MIRROR leaves out what ripples hide.
+ */
 export const SKY_GLSL = /* glsl */ `
-uniform sampler2D uSkyDay, uSkyDusk;
+uniform sampler3D uAir;
+uniform sampler2D uClouds, uHigh, uMilky, uMoonMap;
 uniform float uNight, uTime, uSkyMax;
-uniform vec3 uSun, uMoon;
+uniform vec3 uSunSky, uMoon, uCloud, uShade;
 float h31(vec3 p){ p = fract(p*vec3(443.897,441.423,437.195)); p += dot(p, p.yzx+19.19); return fract((p.x+p.y)*p.z); }
 float n31(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
   return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
              mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z); }
-vec3 dec(vec3 c){ c = pow(c, vec3(2.2)); return c / max(vec3(0.02), 1.0 - c); }
-vec2 eq(vec3 d, float rot){
-  float u = fract(atan(d.z, d.x) / 6.2831853 + rot);
-  return vec2(u, clamp((asin(clamp(d.y,-1.0,1.0)) / 1.5707963 + 0.06) / 1.06, 0.0, 1.0));
+// glare: how much haze throws forward at an angle whose cosine is m
+float hg(float m, float g){ return (1.0 - g*g)/pow(max(1.0 + g*g - 2.0*g*m, 1e-4), 1.5); }
+vec3 air(vec3 d, float up, float s){
+  vec2 h = d.xz + vec2(1e-5, 0.0);
+  float away = 0.5 - 0.5*dot(h, uSunSky.xz)/(length(h)*length(uSunSky.xz)), y = (sqrt(up)*${AIR[1] - 1}.0 + 0.5)/${AIR[1]}.0, z = (uNight*${AIR[2] - 1}.0 + 0.5)/${AIR[2]}.0;
+  return textureLod(uAir, vec3((away*${AIR[0] - 3}.0 + 0.5)/${AIR[0]}.0, y, z), 0.0).rgb
+       + textureLod(uAir, vec3(${((AIR[0] - 1) / AIR[0]).toFixed(5)}, y, z), 0.0).rgb * (hg(s, 0.76)*0.14 + hg(s, 0.965)*0.004 + hg(s, 0.995)*0.003) * mix(vec3(0.95,0.62,0.30), vec3(1.0), smoothstep(0.14, 0.34, uSunSky.y)); // near the ground even the glare turns to gold
 }
-// seas, craters and the bright rays thrown out of the biggest ones
-float moonFace(vec3 s){
-  float f = n31(s*1.8+4.0)*0.6 + n31(s*4.1+9.0)*0.28 + n31(s*9.5)*0.14;
-  float a = mix(1.0, 0.46, smoothstep(0.47, 0.60, f)) * (0.84 + 0.30*n31(s*16.0)) ;
-  for (int i = 0; i < 26; i++) {
-    float k = float(i);
-    vec3 c = normalize(vec3(h31(vec3(k,1.0,5.0)), h31(vec3(k,7.0,2.0)), h31(vec3(k,3.0,8.0))) - 0.5);
-    c *= sign(dot(c, uMoon));
-    float r = 0.022 + 0.13*pow(h31(vec3(k,2.0,9.0)), 3.5), e = length(s - c)/r;
-    a *= 1.0 - 0.28*smoothstep(1.0, 0.55, e);
-    a += 0.34*exp(-pow((e - 1.0)*4.5, 2.0));
-    vec3 w = (s - c)/max(length(s - c), 1e-4);
-    a += 0.15*step(0.075, r)*smoothstep(7.0, 1.0, e)*smoothstep(0.55, 0.75, n31(w*7.0 + k));
+vec2 around(vec3 d, float up, float turn){ return vec2(atan(d.z, d.x)/6.2831853 + turn, up); }
+// heaps of cloud: x how lit, y how much they hide, z how thin the rim is here. They slide round the zenith; finer noise frays their edges and makes them boil
+vec3 heaps(vec3 d, float up){
+  vec4 t = textureLod(uClouds, around(d, up, CLOUDS_AT + uTime*0.00022), 0.0); t.b = 1.0;
+  // after sunset only those far off stay
+  t.a *= 1.0 - smoothstep(0.55, 0.9, uNight)*smoothstep(0.10, 0.30, d.y);
+#ifndef MIRROR
+  if (t.a > 0.003) {
+    // it moves the soft rim in and out, never so far out that a puff tears loose
+    float n = n31(d*42.0 + vec3(uTime*0.010, 0.0, 0.0))*0.5 + n31(d*130.0 - vec3(0.0, uTime*0.016, uTime*0.02))*0.32 + n31(d*370.0 + vec3(uTime*0.03, 0.0, uTime*0.02))*0.18 - 0.5;
+    t.a = clamp(t.a + n*(1.0 - t.a)*smoothstep(0.04, 0.4, t.a)*0.6, 0.0, 1.0);
+    t.r += n*0.22;
+    t.b = smoothstep(-0.15, 0.3, n)*2.0;
   }
-  return a;
+#endif
+  return vec3(clamp(t.r, 0.0, 1.0), t.a, t.b);
+}
+// the galaxy: its plane, its heart, and the strip of sky along it
+vec3 galaxy(vec3 d){
+  const vec3 pole = vec3(0.78839, -0.56722, -0.23811), heart = vec3(0.51020, 0.38666, 0.76824), along = vec3(-0.34369, -0.72716, 0.59424);
+  vec2 q = vec2(atan(dot(d,along), dot(d,heart)), asin(clamp(dot(d,pole), -1.0, 1.0)))*57.29578/1.15;
+  vec2 p = vec2((q.x + 70.0)/156.0, 0.5 + q.y/50.0);
+  vec3 c = textureLod(uMilky, p, 0.0).rgb;
+  return c*c*(p.x < 0.0 || p.x > 1.0 ? 0.55 : 1.0); // past its ends the strip runs back, fainter: nobody photographed that side
 }
 vec3 nightSky(vec3 d){
-  float up = max(d.y, 0.0);
-  vec3 c = mix(vec3(0.0155,0.026,0.052), vec3(0.0020,0.0040,0.0125), pow(up, 0.42));
-  // milky way band
-  vec3 ax = normalize(vec3(0.745, -0.536, -0.225));
-  float b = dot(d, ax);
+  float up = max(d.y, 0.0), m = dot(d, uMoon);
+  vec3 c = galaxy(d)*0.09*smoothstep(0.02, 0.35, d.y)*(1.0 - 0.75*exp((m - 1.0)*14.0)); // moonlight drowns it
+  // the disc, its north leaning a little. Its unlit side shows what lies behind: earthshine is lost in the sky's glow at this phase
+  vec3 e = normalize(cross(uMoon, vec3(0.21,1.0,0.0)));
+  vec2 p = vec2(dot(d,e), dot(d,cross(e,uMoon)))/MOON_R; float r = length(p), face = 0.0;
 #ifdef MIRROR
-  float f = n31(d*4.0)*0.6 + n31(d*9.0)*0.4, rift = smoothstep(0.42, 0.62, n31(d*6.0+3.0)) * exp(-b*b*180.0);
-#else
-  vec3 w = d + 0.22*vec3(n31(d*3.0+9.0), n31(d*3.0+31.0), n31(d*3.0+57.0));
-  float f = n31(w*4.0)*0.42 + n31(w*9.0)*0.26 + n31(w*19.0)*0.17 + n31(w*41.0)*0.10 + n31(w*83.0)*0.05;
-  float rift = smoothstep(0.42, 0.62, n31(w*6.0+3.0)*0.6 + n31(w*15.0)*0.4) * exp(-b*b*180.0);
-#endif
-  float band = exp(-b*b*14.0);
-  c += band * (f*f*vec3(0.026,0.030,0.050) + pow(f,4.0)*vec3(0.30,0.23,0.26)) * (1.0 - 0.85*rift) * smoothstep(-0.02,0.25,d.y);
-  // stars, four scales
-  for (int i=0;i<4;i++){
-    float s = 90.0 + 85.0*float(i);
-    vec3 q = d*s, id = floor(q);
-    float r = h31(id + float(i)*17.0);
-    vec3 o = vec3(h31(id+3.1),h31(id+5.7),h31(id+9.2))*0.6+0.2;
-    float dd = length(fract(q)-o);
-    float tw = 0.75 + 0.25*sin(uTime*(1.0+3.0*r)+r*60.0);
-    float st = smoothstep(0.16, 0.0, dd) * step(0.93 - band*0.07, r) * pow(fract(r*91.7), 3.0) * tw;
-    c += st * mix(vec3(0.7,0.82,1.0), vec3(1.0,0.85,0.65), fract(r*37.0)) * (3.6 - 0.7*float(i)) * smoothstep(0.0, 0.2, d.y);
+  // ripples break it up, so a blurred face will do, lit as the sky's is
+  if (m > 0.0 && r < 1.1) {
+    vec3 f = pow(textureLod(uMoonMap, p*0.487 + 0.5, 5.0).rgb, vec3(2.2)); float k = smoothstep(1.1, 0.9, r);
+    face = k*smoothstep(0.0, 0.12, dot(f, vec3(0.3,0.59,0.11))*1.5); c = mix(c, f*1.5, face);
   }
-  float m = dot(d, uMoon);
-  float disc = smoothstep(0.99962, 0.99972, m);
-#ifdef MIRROR
-  c += disc * vec3(1.02,1.0,0.94) * 0.8;
 #else
-  vec3 mq = (d - uMoon*m)*38.0;
-  if (disc > 0.0) c += disc * vec3(1.02,1.0,0.94) * moonFace(normalize(mq + uMoon*sqrt(max(0.02, 1.0 - dot(mq,mq)))));
+  float w = clamp(fwidth(r), 0.002, 0.5);
+  if (m > 0.0 && r < 1.5) {
+    // moon.webp's last 2.5% of radius is the rim colour run outward, so the limb is cut where the face ends
+    vec3 f = pow(textureLod(uMoonMap, p*0.487 + 0.5, log2(max(w*499.0, 1.0))).rgb, vec3(2.2)); float k = smoothstep(1.0 + w*0.5, 1.0 - w, r);
+    face = k*smoothstep(0.0, 0.12, dot(f, vec3(0.3,0.59,0.11))*1.5); c = mix(c, f*1.5, face);
+  }
 #endif
-  c += vec3(0.30,0.36,0.5)*(pow(max(m,0.0),900.0)*0.35 + pow(max(m,0.0),60.0)*0.05);
-  return c;
-}
-// clouds drift: two copies of the sky slide the same way out of step, and each fades out before it jumps back
-vec3 drift(sampler2D t, vec2 q){
-  float a = fract(uTime/70.0), b = fract(a + 0.5), w = abs(a*2.0 - 1.0);
-  return mix(dec(textureLod(t, q + vec2((a - 0.5)*0.022, 0.0), 0.0).rgb), dec(textureLod(t, q + vec2((b - 0.5)*0.022, 0.0), 0.0).rgb), w);
+  // the air in front glows faintly, and round the moon in its light, which comes from the lit part: measured from its middle the glow keeps falling across the dark side, so no disc or rim of it shows; the lit face outshines it
+  float q = max(length(d - normalize(uMoon - (e*0.232 + cross(e,uMoon)*0.092)*MOON_R)), 0.75*MOON_R), ml = 1.0 - 0.5*q*q;
+  return c + mix(vec3(0.0155,0.026,0.052), vec3(0.0020,0.0040,0.0125), pow(up, 0.42)) + vec3(0.30,0.36,0.50)*(hg(ml, 0.985)*0.00012 + hg(ml, 0.90)*0.0011)*(1.0 - face);
 }
 // now and then something burns up overhead
 vec3 meteor(vec3 d){
   float k = floor(uTime/5.0), t = fract(uTime/5.0)*5.0, r = h31(vec3(k, 3.0, 7.0));
-  if (r < 0.45 || t > 1.1) return vec3(0.0);
+  if (r < 0.85 || t > 1.1) return vec3(0.0);
   float az = h31(vec3(k, 1.0, 2.0))*3.6 - 3.4, el = 0.35 + 0.5*h31(vec3(k, 5.0, 1.0));
   vec3 a = vec3(cos(az)*cos(el), sin(el), sin(az)*cos(el)), side = normalize(cross(a, vec3(0.0,1.0,0.0)));
-  vec3 go = normalize(side*(r > 0.72 ? 1.0 : -1.0) - cross(side, a)*(0.5 + 0.5*h31(vec3(k, 9.0, 4.0))));
-  vec3 head = normalize(a + go*t*0.55);
-  float along = dot(d - head, -go), off = length(d - head + go*along);
-  float tail = exp(-max(along, 0.0)*11.0) * smoothstep(-0.004, 0.0, along) * smoothstep(0.0045, 0.0, off*(1.0 + along*3.0));
-  return vec3(0.85,0.93,1.0) * tail * 3.2 * smoothstep(0.0, 0.12, t) * smoothstep(1.1, 0.5, t) * step(0.5, dot(d, a));
+  vec3 go = normalize(side*(h31(vec3(k, 2.0, 8.0)) > 0.5 ? 1.0 : -1.0) - cross(side, a)*(0.5 + 0.5*h31(vec3(k, 9.0, 4.0))));
+  vec3 head = normalize(a + go*t*0.55), o = d - head;
+  float along = dot(o, -go), off = length(o + go*along);
+  float tail = exp(-max(along, 0.0)*7.0) * smoothstep(-0.0012, 0.0006, along) * smoothstep(0.0017, 0.0, off*(1.0 + along*2.0)) + 1.2*exp(-dot(o,o)*3.0e5);
+  return vec3(0.85,0.93,1.0) * tail * 2.4 * smoothstep(0.0, 0.12, t) * smoothstep(1.1, 0.5, t) * step(0.5, dot(d, a));
 }
 vec3 skyColor(vec3 d){
-  float wd = 1.0 - smoothstep(0.0,0.5,uNight), wn = smoothstep(0.45,1.0,uNight), wk = max(0.0,1.0-wd-wn);
-  vec3 c = vec3(0.0);
-  float s = max(dot(d,uSun),0.0);
-  if (wd > 0.001) {
-    vec3 day = drift(uSkyDay, eq(d, ROT_DAY)) * vec3(1.06,1.0,0.94) * 1.55;
-    day += vec3(1.0,0.72,0.42) * (pow(s,10.0)*0.55 + pow(s,180.0)*2.2 + smoothstep(0.99955,0.9998,s)*60.0);
-    day = mix(vec3(dot(day, vec3(0.2126,0.7152,0.0722))), day, 1.22);
-    day = mix(day, vec3(1.0,0.95,0.88)*1.2, (1.0-smoothstep(0.0,0.16,d.y))*0.5);
-    c += day*wd;
+  float up = asin(clamp(d.y, 0.0, 1.0))*0.6366198, s = dot(d, uSunSky), sp = max(s, 0.0);
+  vec3 a = air(d, up, s), c = a;
+  float night = smoothstep(0.66, 1.0, uNight);
+  if (night > 0.0) {
+    c += nightSky(d)*night;
+#ifndef MIRROR
+    c += meteor(d)*night;
+#endif
   }
-  if (wk > 0.001) {
-    vec3 ds = drift(uSkyDusk, eq(d, ROT_DUSK)) * vec3(1.0,0.76,0.84) * 0.40;
-    vec3 low = normalize(vec3(uSun.x, 0.06, uSun.z));
-    float l = max(dot(d,low),0.0);
-    ds += vec3(1.0,0.36,0.10)*(pow(l,5.0)*0.62 + pow(l,50.0)*1.8 + smoothstep(0.9993,0.9996,l)*14.0);
-    c += ds*wk;
+  // the sun itself goes from white to ember as it sinks
+  float low = smoothstep(0.36, 0.14, uSunSky.y);
+  c += mix(vec3(1.0,0.95,0.86)*55.0, vec3(1.0,0.42,0.10)*26.0, low) * smoothstep(0.0086, 0.0068 - 0.001*low, length(d - uSunSky)/(1.0 + 0.5*low)) * step(-0.02, uSunSky.y);
+  // the high sheet lights up from below around sunset
+  float eve = smoothstep(0.10, 0.48, uNight)*(1.0 - smoothstep(0.62, 0.90, uNight));
+  float v = (textureLod(uHigh, around(d, up, HIGH_AT + uTime*0.00010), 0.0).r*2.0 - 1.0)*smoothstep(0.02, 0.14, d.y);
+  vec3 glow = uCloud*(0.16 + 0.95*sp*sp*sp);
+  c = mix(c, c*0.55 + uShade*0.35, max(-v, 0.0)*(0.25 + 0.6*eve)) + glow*max(v, 0.0)*(0.10 + 0.75*eve);
+  vec3 t = heaps(d, up);
+  if (t.y > 0.002) {
+    vec3 h = uShade*pow(uCloud/uShade, vec3(t.x)) + uCloud*(1.0 - t.y)*t.z*(pow(sp, 10.0)*0.9 + pow(sp, 90.0)*4.0); // where the rim is thin it lights up round the sun
+    c = mix(c, mix(h, a, exp(-max(d.y, 0.0)*11.0)*0.75), t.y);
   }
-  if (wn > 0.001) c += (nightSky(d) + meteor(d))*wn;
   return min(c, vec3(uSkyMax));
 }
 `;
 
-// u of each HDRI's sun, rotated onto SUN's azimuth. See art/light.py.
-const az = Math.atan2(SUN.z, SUN.x) / (2 * Math.PI);
-const rot = (uSun: number) => (((uSun - az) % 1) + 1) % 1;
-export const withSky = (glsl: string) =>
-  glsl.replaceAll("ROT_DAY", rot(0.595).toFixed(5)).replaceAll("ROT_DUSK", rot(0.6047).toFixed(5));
+/** which way the cloud photos are turned */
+export const withSky = (glsl: string) => glsl.replaceAll("CLOUDS_AT", "0.035").replaceAll("HIGH_AT", "-0.041").replaceAll("MOON_R", "0.0245");
 
-const prep = (t: Texture) => {
+const prep = (t: Texture, wrapS: Wrapping) => {
   t.colorSpace = NoColorSpace;
   t.minFilter = LinearFilter;
   t.generateMipmaps = false;
-  t.wrapS = RepeatWrapping;
+  t.wrapS = wrapS;
+  return t;
+};
+const unpack = (bin: ArrayBuffer) => {
+  const t = new Data3DTexture(new Uint16Array(bin), ...AIR);
+  t.type = HalfFloatType;
+  t.minFilter = t.magFilter = LinearFilter;
+  t.needsUpdate = true;
   return t;
 };
 export const useSkyUniforms = () => {
-  const [day, dusk] = useTexture([file("sky_day.webp"), file("sky_dusk.webp")]);
+  const bin = useLoader(FileLoader, file("sky_air.bin"), (l) => l.setResponseType("arraybuffer")) as ArrayBuffer;
+  const [clouds, high, milky, moon] = useTexture([file("sky_clouds.webp"), file("sky_high.webp"), file("sky_milky.webp"), file("moon.webp")]);
   return useMemo(
     () => ({
-      uSkyDay: { value: prep(day) },
-      uSkyDusk: { value: prep(dusk) },
+      uAir: { value: unpack(bin) },
+      uClouds: { value: prep(clouds, RepeatWrapping) },
+      uHigh: { value: prep(high, RepeatWrapping) },
+      uMilky: { value: prep(milky, MirroredRepeatWrapping) },
+      uMoonMap: { value: moon },
       uNight: U.uNight,
       uTime: U.uTime,
-      uSun: U.uSun,
+      uSunSky: U.uSunSky,
       uMoon: U.uMoon,
+      uCloud: U.uCloud,
+      uShade: U.uShade,
       uSkyMax: U.uSkyMax,
     }),
-    [day, dusk],
+    [bin, clouds, high, milky, moon],
   );
 };

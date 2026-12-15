@@ -1,5 +1,5 @@
 import { PROJECTS } from "../lib/content";
-import { canvas, D, disc, ease, F, madinah, MONO, rr, text, two, type Screen } from "./canvas";
+import { canvas, D, disc, ease, F, liveCanvas, madinah, MONO, rr, text, two, type Screen } from "./canvas";
 import { legends } from "./keyboard";
 import { laptop } from "./laptop";
 import { bands } from "./sound";
@@ -32,7 +32,7 @@ const ANSWERS: Record<string, string> = {
   "found.all()": "You found everything!",
 };
 const phone = (): Screen => {
-  const s = canvas(512, 1088);
+  const s = liveCanvas(512, 1088);
   type Line = { me: boolean; text: string; at: number };
   const lines: Line[] = [];
   let seen = 0;
@@ -109,14 +109,13 @@ const phone = (): Screen => {
     const mine = busy && queue[0][0] ? queue[0][1].slice(0, Math.floor((1 - (busy - t) / (0.9 + queue[0][1].length * 0.035)) * queue[0][1].length)) : "";
     text(c, mine || "Message", 62, h - 69, `400 26px ${F}`, mine ? "#e8fbff" : "#6fa3b1");
     rr(c, w / 2 - 90, h - 20, 180, 7, 4, "#e8fbff");
-    s.t.needsUpdate = true;
   };
-  return { t: s.t, draw };
+  return Object.assign(s, { draw });
 };
 
 /* monitor: a reel of the real project images; it holds still on the one being looked at */
 const monitor = (): Screen => {
-  const s = canvas(1600, 696);
+  const s = liveCanvas(1600, 696);
   // decoded and shrunk ahead of time
   const shots = PROJECTS.map((p) => {
     const b = canvas(880, 550);
@@ -207,13 +206,12 @@ const monitor = (): Screen => {
       });
       c.globalAlpha = 1;
     }
-    s.t.needsUpdate = true;
   };
-  return { t: s.t, draw };
+  return Object.assign(s, { draw });
 };
 
 const intercom = (): Screen => {
-  const s = canvas(392, 520);
+  const s = liveCanvas(392, 520);
   const draw = (t: number) => {
     const { c, w, h } = s;
     const ring = get().open === "contact";
@@ -229,14 +227,13 @@ const intercom = (): Screen => {
       rr(c, 46 + i * 12, 386 - bh / 2, 6, bh, 3, `rgba(52,211,153,${0.45 + v * 0.55})`);
     }
     disc(c, w / 2, 478, 8 + Math.sin(t * 3) * 1.5, "#34d399");
-    s.t.needsUpdate = true;
   };
-  return { t: s.t, draw };
+  return Object.assign(s, { draw });
 };
 
 /* three framed prints: the years as dunes of line. Look long enough and they move. */
 const art = (i: number): Screen => {
-  const s = canvas(580, 780);
+  const s = liveCanvas(580, 780);
   const ink = ["#b4532a", "#4c3a8f", "#1f5a46"][i];
   let beat = 0;
   const draw = (t: number) => {
@@ -260,9 +257,8 @@ const art = (i: number): Screen => {
     c.globalAlpha = 1;
     text(c, ["2023", "2024", "2026"][i], 70, 120, `700 56px ${D}`, ink);
     text(c, ["B.Sc Computer Science, Madinah", "Chatify · PLASHOE", "Freelance Full-Stack Engineer"][i], 70, h - 70, `500 22px ${F}`, ink);
-    s.t.needsUpdate = true;
   };
-  return { t: s.t, draw };
+  return Object.assign(s, { draw });
 };
 
 /* book spines: 2 x 16 cells, each on the colour its cover was baked with (BOOKC in art/build_room.py) */

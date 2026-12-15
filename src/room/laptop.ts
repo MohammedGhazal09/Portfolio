@@ -1,4 +1,4 @@
-import { canvas, D, disc, ease, F, madinah, MONO, rr, text, two, type Ctx, type Screen } from "./canvas";
+import { D, disc, ease, F, liveCanvas, madinah, MONO, rr, text, two, type Ctx, type Screen } from "./canvas";
 import { press } from "./keyboard";
 import { POINTS } from "./spot-points";
 import { bands } from "./sound";
@@ -426,7 +426,7 @@ const REST = [
 ] as const;
 
 export const laptop = (): Screen => {
-  const s = canvas(W, H);
+  const s = liveCanvas(W, H);
   const wall = document.createElement("canvas");
   wall.width = W;
   wall.height = H;
@@ -510,7 +510,6 @@ export const laptop = (): Screen => {
     c.strokeStyle = "#fff";
     c.lineWidth = 1.8;
     c.stroke();
-    s.t.needsUpdate = true;
   };
-  return { t: s.t, draw };
+  return Object.assign(s, { draw });
 };

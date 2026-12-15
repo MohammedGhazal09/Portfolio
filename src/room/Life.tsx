@@ -18,9 +18,11 @@ import {
   Points,
   Quaternion,
   ShaderMaterial,
+  TorusGeometry,
   Vector2,
   Vector3,
 } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BALLOONS, balloonAt } from "./balloons";
 import { OUTDOOR_GLSL, rand, useOutdoor, type Outdoor } from "./outdoor";
 import { shot } from "./sound";
@@ -164,17 +166,14 @@ const Balloons = ({ outdoor }: { outdoor: Outdoor }) => {
       return new Vector2(r, y);
     });
     const env = new LatheGeometry(profile, 96);
-    const basket = new CylinderGeometry(0.85, 0.7, 1.2, 20).translate(0, -11.6, 0);
-    const ropes = new BufferGeometry();
-    const rp: number[] = [];
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      rp.push(c * 1.5, -8.2, s * 1.5, c * 1.46 + 0.05, -8.2, s * 1.46, c * 0.8, -11.0, s * 0.8);
-    }
-    ropes.setAttribute("position", new BufferAttribute(new Float32Array(rp), 3));
-    ropes.computeVertexNormals();
+    const rope = new CylinderGeometry(0.03, 0.03, 2.85, 5).rotateZ(-0.25).translate(1.15, -9.6, 0);
+    const basket = mergeGeometries([
+      new CylinderGeometry(0.85, 0.72, 1.2, 28, 1, true).translate(0, -11.6, 0),
+      new CylinderGeometry(0.72, 0.72, 0.05, 28).translate(0, -12.2, 0),
+      new TorusGeometry(0.86, 0.06, 8, 28).rotateX(Math.PI / 2).translate(0, -11, 0),
+      new CylinderGeometry(0.3, 0.22, 0.34, 12).translate(0, -9.5, 0), // the burner
+      ...Array.from({ length: 8 }, (_, i) => rope.clone().rotateY((i / 8) * Math.PI * 2)),
+    ]);
     const paints = [
       ["vec3(0.86,0.16,0.07)", "vec3(0.95,0.72,0.20)", "vec3(0.92,0.88,0.78)"],
       ["vec3(0.07,0.22,0.52)", "vec3(0.90,0.88,0.80)", "vec3(0.10,0.52,0.60)"],
@@ -188,12 +187,20 @@ const Balloons = ({ outdoor }: { outdoor: Outdoor }) => {
         fragmentShader: `${OUTDOOR_GLSL} uniform float uI; varying vec3 vP, vN, vO;
         void main(){
           float a = atan(vO.z, vO.x) / 6.2832 * 24.0, g = fract(a), y = (vO.y + 8.2) / 18.2;
+          // how much cloth one pixel covers, across and along: every edge is as soft as that
+          float wa = length(fwidth(vO.xz)) / max(length(vO.xz), 0.05) * 3.82, wy = fwidth(y) + 1e-5;
           vec3 A = ${paints[i][0]}, B = ${paints[i][1]}, C = ${paints[i][2]};
-          float zig = step(abs(y - 0.52), 0.10 + 0.05*(abs(fract(a*0.5)-0.5)*4.0-1.0));
-          vec3 alb = mix(mod(floor(a), 2.0) < 0.5 ? A : B, C, zig);
-          alb = mix(alb, A*0.6, step(y, 0.06)); alb = mix(alb, B, step(0.93, y));
-          alb *= 0.86 + 0.14*smoothstep(0.0, 0.10, min(g, 1.0-g));
-          vec3 n = normalize(vN); n += 0.16*(g-0.5)*normalize(vec3(-vO.z, 0.0, vO.x));
+          float zig = 0.10 + 0.05*(abs(fract(a*0.5)-0.5)*4.0-1.0) - abs(y - 0.52), wz = wy + wa*0.1;
+          vec3 alb = mix(A, B, smoothstep(-wa, wa, abs(fract(a*0.5+0.25)-0.5)*4.0-1.0));
+          alb = mix(alb, C, smoothstep(-wz, wz, zig));
+          alb = mix(A*0.6, alb, smoothstep(0.06-wy, 0.06+wy, y)); alb = mix(alb, B, smoothstep(0.93-wy, 0.93+wy, y));
+          // panels are sewn along and across, and puff out between the seams
+          float row = y*22.0, h = fract(row), wr = fwidth(row);
+          float seam = min(smoothstep(0.02, 0.05 + wa, min(g, 1.0-g)), mix(1.0, smoothstep(0.01, 0.04 + wr, min(h, 1.0-h)), 0.6*(1.0 - smoothstep(0.2, 0.6, wr))));
+          alb *= 0.72 + 0.28*seam;
+          vec3 side = normalize(vec3(-vO.z, 0.0, vO.x) + 1e-5), n = normalize(vN);
+          n += 0.55*(g-0.5)*abs(g-0.5)*2.0*side*smoothstep(0.0, 0.2, y) + vec3(0.0, 0.14*(h-0.5), 0.0) + 0.05*(n21(vec2(a*0.9 + 40.0, y*38.0)) - 0.5)*side;
+          n = normalize(n);
           vec3 v = normalize(uCam - vP); if (dot(n, v) < 0.0) n = -n;
           float nl = dot(n, uSun);
           vec3 col = alb*(uAmb*(0.6+0.25*n.y) + uSunCol*(max(nl,0.0)*0.62 + max(-nl,0.0)*0.22));
@@ -207,11 +214,22 @@ const Balloons = ({ outdoor }: { outdoor: Outdoor }) => {
       const wicker = new ShaderMaterial({
         uniforms: outdoor,
         side: DoubleSide,
-        vertexShader: `varying vec3 vP, vN; void main(){ vec4 w = modelMatrix*vec4(position,1.0); vP = w.xyz; vN = normal; gl_Position = projectionMatrix*viewMatrix*w; }`,
-        fragmentShader: `${OUTDOOR_GLSL} varying vec3 vP, vN; void main(){ vec3 c = vec3(0.16,0.09,0.04)*(uAmb*0.6 + uSunCol*(0.2+0.5*max(dot(normalize(vN),uSun),0.0)) + vec3(1.0,0.5,0.2)*0.25*smoothstep(0.25,0.7,uNight)); gl_FragColor = vec4(aerial(c, vP), 1.0); }`,
+        vertexShader: `varying vec3 vP, vN, vO; void main(){ vO = position; vec4 w = modelMatrix*vec4(position,1.0); vP = w.xyz; vN = mat3(modelMatrix)*normal; gl_Position = projectionMatrix*viewMatrix*w; }`,
+        fragmentShader: `${OUTDOOR_GLSL} varying vec3 vP, vN, vO;
+        void main(){
+          vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+          // willow canes woven round upright stakes
+          float r = vO.y*17.0, u = atan(vO.z, vO.x)*9.0, own = step(vO.y, -11.06);
+          float cane = 0.5 + 0.5*sin(u*2.0 + 3.1416*floor(r)), edge = smoothstep(0.0, 0.35, min(fract(r), 1.0-fract(r)));
+          float k = mix(0.6, 0.3 + 0.75*cane*edge, 1.0 - smoothstep(0.25, 0.9, fwidth(r)));
+          vec3 alb = mix(vec3(0.10,0.055,0.03), vec3(0.34,0.20,0.09)*k, own);
+          vec3 c = alb*(uAmb*0.6 + uSunCol*(0.12+0.6*max(dot(n,uSun),0.0)) + vec3(1.0,0.5,0.2)*0.25*smoothstep(0.25,0.7,uNight));
+          if (!gl_FrontFacing) c *= 0.35;
+          gl_FragColor = vec4(mix(c, aerial(c, vP), 0.7), 1.0);
+        }`,
       });
       const o = new Group();
-      o.add(new Mesh(env, cloth), new Mesh(basket, wicker), new Mesh(ropes, wicker));
+      o.add(new Mesh(env, cloth), new Mesh(basket, wicker));
       o.traverse((m) => m.layers.set(1)); // too small for the probe: the floor would show a blot
       o.scale.setScalar([0.8, 0.9, 1][i]);
       return o;
